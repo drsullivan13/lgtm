@@ -1,0 +1,305 @@
+/// Counts the work that the slow way and the fast way of each lesson do. Most of them run the
+/// algorithm. A few whose count is a plain formula, such as one step per value, return it directly.
+namespace engine
+
+/// Work done by one approach at size `n`. An unknown lesson answers 0.
+pub fn race(lesson: u32, n: u64, smart: bool) -> u64 {
+    match lesson {
+        0 => if smart { halve(n, n - 1) } else { n },
+        1 => if smart { first_bad(n, n * 9 / 10) } else { n * 9 / 10 + 1 },
+        2 => pair_sum(n, smart),
+        3 => dedupe(n, smart),
+        4 => longest(n, smart),
+        5 => count_sums(n, smart),
+        6 => db_reads(n, smart),
+        7 => grid_steps(n, smart),
+        8 => tree_visits(n, smart),
+        9 => subset_calls(n, smart),
+        10 => if smart { top_k(n, 10) } else { top_k(n, n) },
+        11 => task_checks(n, smart),
+        12 => coin_steps(n, smart),
+        13 => charges(n, smart),
+        _ => 0,
+    }
+}
+
+/// Looks for `target` in 0..n and counts the values it reads.
+priv fn halve(n: u64, target: u64) -> u64 {
+    let lo: u64 = 0
+    let hi = n
+    let looks: u64 = 0
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        looks += 1
+        if mid == target { return looks }
+        if mid < target { lo = mid + 1 } else { hi = mid }
+    }
+    looks
+}
+
+priv fn first_bad(n: u64, bad: u64) -> u64 {
+    let lo: u64 = 0
+    let hi = n - 1
+    let runs: u64 = 0
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        runs += 1
+        if mid >= bad { hi = mid } else { lo = mid + 1 }
+    }
+    runs
+}
+
+/// Even numbers and an odd target, so no pair matches and both ways do all their work.
+priv fn pair_sum(n: u64, smart: bool) -> u64 {
+    let xs: Vec<u64> = []
+    for i in 0..n { xs.push(i * 2) }
+    let target = n * 2 + 1
+    let sums: u64 = 0
+    if smart {
+        let l: u64 = 0
+        let r = n - 1
+        while l < r {
+            sums += 1
+            if xs[l] + xs[r] < target { l += 1 } else { r -= 1 }
+        }
+    } else {
+        for i in 0..n { for j in i + 1..n { if xs[i] + xs[j] != target { sums += 1 } } }
+    }
+    sums
+}
+
+/// Each value appears twice. The slow way closes the gap after every duplicate it deletes.
+priv fn dedupe(n: u64, smart: bool) -> u64 {
+    let xs: Vec<u64> = []
+    for i in 0..n { xs.push(i / 2) }
+    let work: u64 = 0
+    if smart {
+        let w: u64 = 1
+        for r in 1..n {
+            work += 1
+            if xs[r] != xs[w - 1] { xs[w] = xs[r]; w += 1; work += 1 }
+        }
+    } else {
+        let len = n
+        let i: u64 = 1
+        while i < len {
+            work += 1
+            if xs[i] == xs[i - 1] {
+                for j in i + 1..len { xs[j - 1] = xs[j]; work += 1 }
+                len -= 1
+            } else { i += 1 }
+        }
+    }
+    work
+}
+
+/// Text over 500 symbols that rarely repeats, so windows get long. Counts characters read.
+priv fn longest(n: u64, smart: bool) -> u64 {
+    if smart { return n }
+    let s: Vec<u64> = []
+    for i in 0..n { s.push(i % 500) }
+    let reads: u64 = 0
+    for from in 0..n {
+        let seen: [bool; 500] = [false; 500]
+        let i = from
+        let open = true
+        while open && i < n {
+            reads += 1
+            if seen[s[i]] { open = false } else { seen[s[i]] = true; i += 1 }
+        }
+    }
+    reads
+}
+
+priv fn count_sums(n: u64, smart: bool) -> u64 {
+    if smart { return n }
+    let adds: u64 = 0
+    for i in 0..n { for _j in i..n { adds += 1 } }
+    adds
+}
+
+/// `n` page views over 200 users, where a few users get most of the views. Counts database reads.
+priv fn db_reads(n: u64, smart: bool) -> u64 {
+    if !smart { return n }
+    let cached: [bool; 200] = [false; 200]
+    let reads: u64 = 0
+    let r: u32 = 7
+    for _i in 0..n {
+        r = roll(r)
+        let a = (r >> 8).to_u64() % 200
+        r = roll(r)
+        let b = (r >> 8).to_u64() % 200
+        let user = a * b / 200
+        if !cached[user] { cached[user] = true; reads += 1 }
+    }
+    reads
+}
+
+/// An open n by n grid, corner to corner. The slow way walks every path that never crosses itself.
+priv fn grid_steps(n: u64, smart: bool) -> u64 {
+    let seen: Vec<bool> = []
+    for _i in 0..n * n { seen.push(false) }
+    if smart {
+        let queue: Vec<u64> = [0]
+        seen[0] = true
+        let at: u64 = 0
+        while at < queue.len() {
+            let cell = queue[at]
+            at += 1
+            if cell == n * n - 1 { return at }
+            for d in 0..4u64 {
+                let nxt = neighbor(cell, n, d)
+                if nxt < n * n && !seen[nxt] { seen[nxt] = true; queue.push(nxt) }
+            }
+        }
+        at
+    } else { wander(mut seen, 0, n) }
+}
+
+/// The cell one step away in direction `d`, or n * n when that leaves the grid.
+priv fn neighbor(cell: u64, n: u64, d: u64) -> u64 {
+    let row = cell / n
+    let col = cell % n
+    if d == 0 && row > 0 { return cell - n }
+    if d == 1 && row + 1 < n { return cell + n }
+    if d == 2 && col > 0 { return cell - 1 }
+    if d == 3 && col + 1 < n { return cell + 1 }
+    n * n
+}
+
+priv fn wander(mut seen: Vec<bool>, cell: u64, n: u64) -> u64 {
+    if cell == n * n - 1 { return 1 }
+    let visits: u64 = 1
+    seen[cell] = true
+    for d in 0..4u64 {
+        let nxt = neighbor(cell, n, d)
+        if nxt < n * n && !seen[nxt] { visits += wander(mut seen, nxt, n) }
+    }
+    seen[cell] = false
+    visits
+}
+
+/// A tree stored by index: children of i are 2i + 1 and 2i + 2.
+priv fn tree_visits(n: u64, smart: bool) -> u64 {
+    if smart { return subtree(0, n) }
+    let visits: u64 = 0
+    for i in 0..n { visits += subtree(i, n) }
+    visits
+}
+
+priv fn subtree(i: u64, n: u64) -> u64 {
+    if i >= n { 0 } else { 1 + subtree(i * 2 + 1, n) + subtree(i * 2 + 2, n) }
+}
+
+/// Subsets of 1..=n that add up to n.
+priv fn subset_calls(n: u64, smart: bool) -> u64 { choose(1, 0, n, smart) }
+
+priv fn choose(from: u64, total: u64, n: u64, prune: bool) -> u64 {
+    let calls: u64 = 1
+    if prune && total == n { return calls }
+    for x in from..n + 1 {
+        if prune && total + x > n { return calls }
+        calls += choose(x + 1, total + x, n, prune)
+    }
+    calls
+}
+
+/// Keeps the k largest in a min-heap, then empties it. With k = n this is a full heap sort.
+priv fn top_k(n: u64, k: u64) -> u64 {
+    let heap: Vec<u32> = []
+    let compares: u64 = 0
+    let r: u32 = 11
+    for _i in 0..n {
+        r = roll(r)
+        if heap.len() < k {
+            heap.push(r)
+            compares += sift_up(mut heap)
+        } else {
+            compares += 1
+            if r > heap[0] { heap[0] = r; compares += sift_down(mut heap, k) }
+        }
+    }
+    let len = heap.len()
+    while len > 1 {
+        len -= 1
+        heap[0] = heap[len]
+        compares += sift_down(mut heap, len)
+    }
+    compares
+}
+
+priv fn sift_up(mut heap: Vec<u32>) -> u64 {
+    let i = heap.len() - 1
+    let compares: u64 = 0
+    while i > 0 {
+        let up = (i - 1) / 2
+        compares += 1
+        if heap[up] <= heap[i] { return compares }
+        let t = heap[up]
+        heap[up] = heap[i]
+        heap[i] = t
+        i = up
+    }
+    compares
+}
+
+priv fn sift_down(mut heap: Vec<u32>, len: u64) -> u64 {
+    let i: u64 = 0
+    let compares: u64 = 0
+    while i * 2 + 1 < len {
+        let kid = i * 2 + 1
+        if kid + 1 < len {
+            compares += 1
+            if heap[kid + 1] < heap[kid] { kid += 1 }
+        }
+        compares += 1
+        if heap[i] <= heap[kid] { return compares }
+        let t = heap[i]
+        heap[i] = heap[kid]
+        heap[kid] = t
+        i = kid
+    }
+    compares
+}
+
+/// A chain where each task needs the one after it. The slow way rescans the list for a ready task.
+priv fn task_checks(n: u64, smart: bool) -> u64 {
+    if smart { return n + (n - 1) }
+    let done: Vec<bool> = []
+    for _i in 0..n { done.push(false) }
+    let checks: u64 = 0
+    for _round in 0..n {
+        let i: u64 = 0
+        let found = false
+        while !found {
+            checks += 1
+            if !done[i] && (i + 1 == n || done[i + 1]) { done[i] = true; found = true } else { i += 1 }
+        }
+    }
+    checks
+}
+
+/// Coins 1, 2 and 5.
+priv fn coin_steps(n: u64, smart: bool) -> u64 {
+    if !smart { return coin_calls(n) }
+    let steps: u64 = 0
+    for a in 1..n + 1 {
+        if a >= 1 { steps += 1 }
+        if a >= 2 { steps += 1 }
+        if a >= 5 { steps += 1 }
+    }
+    steps
+}
+
+priv fn coin_calls(a: u64) -> u64 {
+    let calls: u64 = 1
+    if a >= 1 { calls += coin_calls(a - 1) }
+    if a >= 2 { calls += coin_calls(a - 2) }
+    if a >= 5 { calls += coin_calls(a - 5) }
+    calls
+}
+
+/// `n` payments where one in ten replies is lost and the client tries again.
+priv fn charges(n: u64, smart: bool) -> u64 {
+    if smart { n } else { n + n / 10 }
+}

@@ -1,0 +1,26 @@
+[package]
+name = "lgtm"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+name = "lgtm"
+path = "src/lib.rs"
+
+[[bin]]
+name = "lgtm"
+path = "src/main.rs"
+
+[dependencies]
+rune = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75", features = ["woff2"] }
+
+# The disk on the build machine is tight, so debug builds leave out debug info.
+[profile.dev]
+debug = 0
+incremental = false
+
+[profile.dev.package."*"]
+opt-level = 1
+
+[workspace]

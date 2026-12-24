@@ -1,0 +1,3 @@
+fn main() {
+    lgtm::start();
+}

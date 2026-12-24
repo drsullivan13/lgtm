@@ -1,0 +1,7 @@
+Package {
+    name: "engine"
+    version: "0.1.0"
+    entry: "engine.root"
+    caps: []
+    ffi: Ffi { symbols: ["fl_*"] }
+}

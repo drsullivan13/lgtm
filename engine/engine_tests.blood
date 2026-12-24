@@ -1,0 +1,76 @@
+namespace engine
+
+test "a perfect guess is all hits" {
+    let out: [u8; 5] = [9u8; 5]
+    let a: [u8; 5] = [3u8, 1, 4, 0, 5]
+    assert mark(a, a, mut out) == 5
+    for x in out { assert x == HIT }
+}
+
+test "marks tell moved tiles from unused ones" {
+    let out: [u8; 5] = [9u8; 5]
+    let answer: [u8; 5] = [0u8, 1, 2, 3, 4]
+    let guess: [u8; 5] = [1u8, 0, 2, 7, 6]
+    assert mark(guess, answer, mut out) == 1
+    assert out[0] == MOVED && out[1] == MOVED && out[2] == HIT && out[3] == MISS && out[4] == MISS
+}
+
+test "a repeated tile is only marked as often as it is needed" {
+    let out: [u8; 3] = [9u8; 3]
+    let answer: [u8; 3] = [0u8, 1, 2]
+    let guess: [u8; 3] = [1u8, 0, 1]
+    let _ = mark(guess, answer, mut out)
+    assert out[0] == MOVED && out[1] == MOVED && out[2] == MISS
+}
+
+test "score rewards fewer tries" {
+    assert score(1, 1, 1) == 100
+    assert score(5, 2, 0) == 30
+    assert score(0, 0, 0) == 0
+}
+
+test "streak counts back from today or yesterday" {
+    let days: [u32; 4] = [3u32, 7, 8, 9]
+    assert streak(days, 9) == 3
+    assert streak(days, 10) == 3
+    assert streak(days, 11) == 0
+    let none: [u32; 0] = []
+    assert streak(none, 5) == 0
+}
+
+test "pick walks new lessons in order" {
+    let none: [u8; 0] = []
+    assert pick(none, 14) == 0
+    let two: [u8; 4] = [0u8, 100, 1, 80]
+    assert pick(two, 14) == 2
+}
+
+test "pick brings back a weak lesson after three new ones" {
+    let h: [u8; 6] = [0u8, 40, 1, 80, 2, 90]
+    assert pick(h, 14) == 0
+    let after: [u8; 8] = [0u8, 40, 1, 80, 2, 90, 0, 50]
+    assert pick(after, 14) == 3
+}
+
+test "pick reviews when everything is done" {
+    let h: [u8; 6] = [0u8, 90, 1, 70, 2, 80]
+    assert pick(h, 3) == 1
+    let again: [u8; 8] = [0u8, 90, 1, 70, 2, 80, 1, 75]
+    assert pick(again, 3) == 2
+}
+
+test "a shuffle keeps every tile" (seed: u64) {
+    let out: [u8; 8] = [0u8; 8]
+    shuffle((seed % 4294967296).to_u32(), mut out)
+    let sum: u64 = 0
+    for x in out { sum += (1u64 << x.to_u64()) }
+    assert sum == 255
+}
+
+test "the fast way never does more work" {
+    for lesson in 0..14u32 {
+        let n: u64 = if lesson == 7 { 4 } else { if lesson == 9 || lesson == 12 { 12 } else { 200 } }
+        assert race(lesson, n, true) > 0
+        assert race(lesson, n, true) < race(lesson, n, false)
+    }
+}
