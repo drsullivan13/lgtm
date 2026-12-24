@@ -8,7 +8,7 @@ SIM="$1"
 export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
 export PATH="$HOME/.cargo/bin:$PATH"
 NAME=LGTM
-ID=com.example.lgtm
+ID=com.drsullivan13.lgtm
 
 cargo build --target aarch64-apple-ios-sim
 BIN=target/aarch64-apple-ios-sim/debug/lgtm

@@ -49,3 +49,6 @@ cargo test                           # plays the screens with pointer events
 
 Debug builds can play themselves for screenshots: `SIMCTL_CHILD_LGTM_DEMO="daily try:01234 next" ./run-sim.sh <id>`.
 The steps are in `ios/src/demo.rs`.
+
+`./bundle.sh device` makes the optimized iPhone app, unsigned, in `ios/target/release-app/device`. It also needs the
+`aarch64-apple-ios` Rust target.
