@@ -27,6 +27,7 @@ five lines of code in five tries. The library has 14 more lessons to play whenev
 - `puzzles/` has the daily puzzles, one file per day. `tools/puzzles.py` checks them and writes `app/daily/`, which is
   what the apps download. New puzzles reach players without an app update. See [puzzles/README.md](puzzles/README.md).
 - `app/` is the web app. It has no dependencies and no bundler. `lessons.js` is the library.
+- `supabase/` is the database behind optional accounts.
 - `ios/` is the iPhone app, with screens in [Rune](https://github.com/anomalyco/rune).
 - `tools/check_lessons.py` runs all 6,720 arrangements of each library lesson and checks that only one works.
 - `tools/export_lessons.mjs` copies the curriculum into the iPhone app.
@@ -46,6 +47,12 @@ npx serve app                   # play it locally
 
 Every push to `main` checks the puzzles and puts `app/` online. Add the page to a phone's home screen to play offline.
 After changing files in `app/`, raise the number in `CACHE` in `sw.js`.
+
+### Accounts
+
+Logging in is optional and keeps people's results in sync between their devices. `app/account.js` talks to
+[Supabase](https://supabase.com), and `supabase/migrations/` has the tables and the rules for who can see what. While `HOST` in
+`account.js` is empty, the app doesn't mention accounts. Only the logins that are switched on in Supabase are offered.
 
 ## The iPhone app
 

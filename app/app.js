@@ -1,5 +1,6 @@
 import { UNITS, LESSONS } from './lessons.js';
 import * as engine from './engine.js';
+import * as account from './account.js';
 
 const NAME = 'LGTM', KEY = 'five-lines.v1', SHELF = 'lgtm.puzzles', LINK = 'https://drsullivan13.github.io/lgtm/';
 const ANSWER = [0, 1, 2, 3, 4], MARK = ['×', '↕', '✓'], SHARE = ['🪤', '🟨', '🟩'], HEAT = ['⬛', '🟨', '🟩'];
@@ -20,7 +21,8 @@ const iso = day => new Date(day * 864e5).toISOString().slice(0, 10);
 const date = (day, how) => new Date(day * 864e5).toLocaleDateString('en-US', { timeZone: 'UTC', ...how });
 
 // Saved on this device: `log` has one entry per day played, `daily` is today's puzzle in progress,
-// and `runs` holds the score of each practice run.
+// and `runs` holds the lesson and score of each practice run. Once someone logs in, `owner` is their account,
+// and each run also has an id.
 let S = { log: [], daily: null, runs: [] };
 try { const saved = JSON.parse(localStorage.getItem(KEY)); if (Array.isArray(saved?.log)) S = saved; } catch { /* Play without saving. */ }
 if (!S.runs) S = { log: S.log, daily: null, runs: S.log.map(e => [e.id, e.score]) };
@@ -47,7 +49,7 @@ async function load(day) {
   // If a day was missed, everyone gets the same lesson from the library.
   if (!p) { const i = no(day) % LESSONS.length, l = LESSONS[(i + LESSONS.length) % LESSONS.length]; p = { ...l, v: 1, kind: 'build', topic: UNITS[l.unit], race: tabled(LESSONS.indexOf(l)), spare: true }; }
   if (p.v !== 1 || !KINDS[p.kind]) return 'update';
-  if (p.spare && day !== today()) return 'offline';
+  if (p.spare && day !== today() && !entry(day)) return 'offline';
   shelf[day] = p; keep(SHELF, shelf);
   return 'ready';
 }
@@ -64,7 +66,7 @@ const content = c => c.practice || c.id !== undefined ? { ...LESSONS[c.id], kind
 const allDays = () => [...new Set(S.log.map(e => e.day))].sort((a, b) => a - b);
 const streak = () => engine.streak(allDays(), today());
 const best = id => Math.max(-1, ...S.runs.filter(r => r[0] === id).map(r => r[1]));
-const nextId = () => engine.pick(S.runs.slice(-100), LESSONS.length);
+const nextId = () => engine.pick(S.runs.slice(-100).map(r => r.slice(0, 2)), LESSONS.length);
 
 /** One card for each pattern people have played, newest first, with the puzzle it came from. */
 function deck() {
@@ -123,6 +125,8 @@ const KINDS = {
 const solved = (c, p) => KINDS[p.kind].solved(c, p);
 const over = (c, p, i = c.stage) => solved(c, p)[i] > 0 || KINDS[p.kind].used(c, p)[i] >= KINDS[p.kind].tries[i];
 const points = (c, p) => KINDS[p.kind].score(solved(c, p));
+/** The score to show. A finished day keeps the score it was saved with, even if its puzzle was corrected later. */
+const final = (c, p) => (c.practice ? null : entry(c.day)?.score) ?? points(c, p);
 
 // The sun: a disc cut into five lines. `lit` of them are filled.
 const SUN = [[0, 30], [36, 26], [68, 22], [96, 17], [119, 11]];
@@ -137,7 +141,7 @@ const until = () => { const n = new Date(), m = Math.ceil((new Date(n.getFullYea
 
 const views = {
   home() {
-    const day = today(), done = entry(day), c = S.daily, p = shelf[day], mid = !done && c?.day === day && started(c), run = streak();
+    const me = account.user(), day = today(), done = entry(day), c = S.daily, p = shelf[day], mid = !done && c?.day === day && started(c), run = streak();
     const cards = deck(), learned = LESSONS.filter((_, i) => best(i) >= 0).length, up = nextId();
     const tips = [...S.log.map(e => e.id === undefined ? shelf[e.day]?.steer.tip : LESSONS[e.id].steer.tip).reverse(), ...LESSONS.filter((_, i) => best(i) >= 0).map(x => x.steer.tip)];
     const habits = [...new Set(tips.filter(Boolean))];
@@ -153,6 +157,7 @@ const views = {
     ${S.log.length ? `<section><div class="wrap"><div class="head"><h2>Your last seven days</h2><button class="more" data-do="history">History</button></div>
       <div class="week">${Array.from({ length: 7 }, (_, i) => cell(day - 6 + i, date(day - 6 + i, { weekday: 'narrow' }))).join('')}</div></div></section>` : ''}
     ${cards.size ? `<section><div class="wrap"><h2>Pattern cards</h2><p class="soft">One for each pattern you’ve played. Keep them handy at work.</p><div class="deck">${[...cards].map(([topic, x]) => `<button data-do="card" data-t="${esc(topic)}"><b>${esc(topic)}</b><span>${esc(x.card.say)}</span></button>`).join('')}</div></div></section>` : ''}
+    ${cards.size ? keepIt() : ''}
     <section><div class="wrap"><h2>The library</h2><p class="soft">${learned} of ${LESSONS.length} lessons done. Play these as often as you like. They don’t change your daily score.</p>
       ${UNITS.map((u, i) => `<div class="unit"><h3>${u}</h3><ol>${LESSONS.map((x, j) => {
         if (x.unit !== i) return '';
@@ -161,7 +166,8 @@ const views = {
       }).join('')}</ol></div>`).join('')}</div></section>
     <section><div class="wrap"><h2>Working with your agent</h2><p class="soft">${habits.length ? 'One habit from each puzzle you finish.' : 'Each puzzle you finish adds one habit here.'}</p>
       ${habits.length ? `<ul class="tips">${habits.slice(0, 6).map(t => `<li>${esc(t)}</li>`).join('')}</ul>` : ''}</div></section>
-    <div class="wrap foot soft">Your scores are saved on this device only.</div>`;
+    ${cards.size ? '' : keepIt()}
+    <div class="wrap foot soft">${me ? `Saved to your account. <button class="more" data-do="account">${esc(me.name) || 'Account'}</button>` : S.owner && account.ready ? 'You’ve been logged out. <button class="more" data-do="account">Log in again</button>' : 'Your scores are saved in this browser only.'}</div>`;
   },
 
   history() {
@@ -195,10 +201,26 @@ const views = {
       ${toAgent(p)}${deeper(p)}</div>`;
   },
 
+  account() {
+    const me = account.user(), n = S.log.length;
+    const note = trouble ? `<div class="note" role="alert"><p>${trouble}</p></div>` : '';
+    if (me) return `${bar('Your account')}<div class="wrap page"><h1 tabindex="-1">You’re logged in</h1>
+      <p>${[me.from && `With ${esc(me.from)}`, me.name && `as <b>${esc(me.name)}</b>`].filter(Boolean).join(' ')}</p>${note}
+      <p>${saving === 'busy' ? 'Saving your progress.' : saving === 'failed' ? 'Your latest progress isn’t in your account yet. It will be when you’re back online.' : `${n ? `${n === 1 ? 'Your puzzle is' : `All ${n} of your puzzles are`} saved` : 'Your puzzles will be saved here'}. Log in on any phone or computer to pick up where you left off.`}</p>
+      <button class="btn" data-do="home">${entry(today()) ? 'Done' : 'Play today’s puzzle'}</button>
+      <button class="btn line" data-do="logout">Log out</button>
+      <details><summary>Delete your account</summary><p>This deletes your account and everything saved in it, for good. What’s in this browser stays here.</p><button class="btn line" data-do="remove">Delete my account</button></details>
+      <p class="soft"><a href="privacy.html">What we keep, and why</a></p></div>`;
+    return `${bar('Log in')}<div class="wrap page"><h1 tabindex="-1">Keep your progress</h1>
+      <p>Log in to see your history, streak and pattern cards on any phone or computer. ${n ? 'What you’ve done in this browser comes with you.' : ''}</p>${note}
+      ${doors === 'loading' ? '<p class="soft">One moment.</p>' : doors ? `<div class="doors">${doors.map(([id, name]) => `<button class="btn door ${id}" data-do="login" data-p="${id}">${LOGOS[id]}Continue with ${name}</button>`).join('')}</div>` : '<p>Logging in needs a connection.</p><button class="btn" data-do="account">Try again</button>'}
+      <p class="soft">You never need an account to play. <a href="privacy.html">What we keep, and why</a></p></div>`;
+  },
+
   play() { const p = content(cur); return KINDS[p.kind].rounds[cur.stage](cur, p); },
 
   result() {
-    const c = cur, p = content(c), total = points(c, p), run = streak(), now = c.day === today(), bug = shippedBug(c, p);
+    const c = cur, p = content(c), total = final(c, p), run = streak(), now = c.day === today(), bug = shippedBug(c, p);
     const title = c.practice ? 'Practice result' : c.day < FIRST ? 'Before puzzle 1' : `${NAME} #${no(c.day)}`;
     return `${bar(title)}<div class="total ${bug ? 'bug' : ''}"><div class="wrap">${sun(litFor(total), 'rise')}<div class="big" data-count="${total}">${total}</div><h1 tabindex="-1">${verdictFor(total, bug)}</h1>
       <p>${esc(p.title)}${c.practice ? '. Practice doesn’t change your streak.' : now && run > 1 ? `, and ${days(run)} in a row` : ''}</p></div></div>
@@ -211,6 +233,36 @@ const views = {
       <button class="btn line" data-do="${held ?? 'home'}">Done</button></div>`;
   },
 };
+
+// Accounts are optional, so this only ever sits below the game.
+let doors = null;   // The logins people can choose from: a list, 'loading', or null when they didn't load.
+let trouble = '';   // What went wrong with an account, in words.
+let saving = '';    // 'busy', 'failed', or '' when everything is in the account.
+let synced = 0, again = false; // When it last saved, and whether something changed since.
+const keepIt = () => !account.ready || account.user() || S.owner ? '' : `<section><div class="wrap"><h2>Keep your progress</h2><p class="soft">Your history and pattern cards are saved in this browser. Log in to see them on your other devices too.</p><button class="btn line login" data-do="account">Log in</button></div></section>`;
+const LOGOS = {
+  google: '<svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>',
+  github: '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg>',
+  apple: '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12.152 6.896c-.948 0-2.415-1.078-3.96-1.04-2.04.027-3.91 1.183-4.961 3.014-2.117 3.675-.546 9.103 1.519 12.09 1.013 1.454 2.208 3.09 3.792 3.039 1.52-.065 2.09-.987 3.935-.987 1.831 0 2.35.987 3.96.948 1.637-.026 2.676-1.48 3.676-2.948 1.156-1.688 1.636-3.325 1.662-3.415-.039-.013-3.182-1.221-3.22-4.857-.026-3.04 2.48-4.494 2.597-4.559-1.429-2.09-3.623-2.324-4.39-2.376-2-.156-3.675 1.09-4.61 1.09zM15.53 3.83c.843-1.012 1.4-2.427 1.245-3.83-1.207.052-2.662.805-3.532 1.818-.78.896-1.454 2.338-1.273 3.714 1.338.104 2.715-.688 3.559-1.701"/></svg>',
+};
+const refresh = () => { if (['home', 'history', 'account'].includes(view)) show(view, 0); };
+
+/** Saves to the account and gets what other devices have saved. Does nothing without a login. */
+async function sync() {
+  if (!account.user()) return;
+  if (saving === 'busy') { again = true; return; }
+  saving = 'busy'; synced = Date.now(); again = false;
+  try {
+    const changed = await account.sync(S, save);
+    saving = '';
+    if (changed || view === 'account') refresh();
+  } catch { saving = 'failed'; if (view === 'account' || !account.user()) refresh(); }
+  // The results came from the account, but the history also needs the puzzles they belong to.
+  const missing = S.log.filter(e => e.id === undefined && !shelf[e.day]);
+  for (const e of missing) await load(e.day);
+  if (missing.length) refresh();
+  if (again) sync();
+}
 
 const toAgent = p => `<div class="note tip"><h2>Take this to your agent</h2><p>${esc(p.steer.tip)}</p>
         <details><summary>Get a prompt for your own code</summary><p class="prompt">${esc(promptFor(p))}</p></details>
@@ -407,7 +459,7 @@ const VERDICTS = [[100, 'Safe to ship on a Friday'], [80, 'Approved with one nit
 const verdictFor = (score, bug) => bug ? 'Shipped it, bug included' : VERDICTS.find(v => score >= v[0])[1];
 const bugIn = e => e.id === undefined && shelf[e.day] ? shippedBug(e.play, shelf[e.day]) : false;
 function shareText() {
-  const c = cur, p = content(c), s = solved(c, p), total = points(c, p), run = streak(), r = p.race;
+  const c = cur, p = content(c), s = solved(c, p), total = final(c, p), run = streak(), r = p.race;
   const priced = ['Sent the cloud bill to finance', 'Priced it first try', 'Priced it on the second guess'][s[1]];
   const rows = p.kind !== 'build' ? [
     ...(p.kind === 'case' ? [`🧠 ${c.hands.map(h => solved({ ...c, hands: [h] }, p)[1] ? '🟩' : h.some(x => p.hands.a.includes(x)) ? '🟨' : '⬛').join('')}`] : [`🔍 ${c.find.map(x => HEAT[engine.near(x, p.pr.a)]).join('')}`]),
@@ -470,6 +522,24 @@ function settled() {
 const acts = {
   home() { held = null; show('home', -1); },
   card(_, b) { card = b.dataset.t; show('card'); },
+  async account() {
+    trouble = ''; doors = 'loading'; show('account');
+    if (account.user()) return sync();
+    try { doors = await account.logins(); } catch { doors = null; }
+    if (view === 'account') show('account', 0);
+  },
+  async login(_, b) { b.disabled = true; try { await account.leave(b.dataset.p); } catch { trouble = 'This browser can’t log in. Private browsing can cause that.'; show('account', 0); } },
+  async logout(_, b) {
+    b.disabled = true;
+    try { await account.sync(S, save); } catch { if (account.user()) { trouble = 'Your latest progress isn’t saved yet, so you’re still logged in. Check your connection and try again.'; return show('account', 0); } }
+    await account.logOut(); S = { log: [], daily: null, runs: [] }; save(); say('Logged out.'); show('home', -1);
+  },
+  async remove(_, b) {
+    if (!b.dataset.sure) { b.dataset.sure = 1; b.textContent = 'Tap again to delete it for good'; return; }
+    b.disabled = true;
+    try { await account.remove(); } catch { trouble = 'Your account wasn’t deleted. Check your connection and try again.'; return show('account', 0); }
+    delete S.owner; save(); say('Your account is deleted.'); show('home', -1);
+  },
   history() { if (view === 'home') month = null; held = null; show('history', view === 'result' ? -1 : 1); },
   month(v) { month += v; show('history', 0); app.querySelector(`[data-do=month][data-v="${v}"]:enabled, [data-do=month]:enabled`)?.focus({ preventScroll: true }); },
   again() { got = 'loading'; show('home', 0); open(); },
@@ -554,8 +624,9 @@ const acts = {
   stage() {
     const c = cur, p = content(c);
     if (c.stage < KINDS[p.kind].rounds.length - 1) { c.stage++; save(); return show('play'); }
-    if (c.practice) { if (!c.done) { c.done = true; S.runs.push([c.id, points(c, p)]); save(); } }
-    else if (!entry(c.day)) { const { day, practice, pick, held: _, slots, bank, opts, next, ...play } = c; S.log.push({ day, title: p.title, score: points(c, p), play }); if (S.daily === c) S.daily = null; save(); }
+    if (c.practice) { if (!c.done) { c.done = true; S.runs.push([c.id, points(c, p)]); save(); sync(); } }
+    else if (entry(c.day)) return acts.result(c.day); // Another device finished it first.
+    else { const { day, practice, pick, held: _, slots, bank, opts, next, ...play } = c; S.log.push({ day, title: p.title, score: points(c, p), play }); if (S.daily === c) S.daily = null; save(); sync(); }
     held = null; show('result'); countUp();
   },
   async send() { try { await navigator.share({ text: shareText() }); } catch { /* They changed their mind. */ } },
@@ -583,10 +654,15 @@ async function open() {
   if (got === 'ready') stock();
 }
 // A home screen app can stay open overnight, so look for a new day when it comes back.
-document.addEventListener('visibilitychange', () => { if (!document.hidden && (today() !== shownDay || got === 'offline')) open(); });
-addEventListener('online', () => { if (got === 'offline') open(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && Date.now() - synced > 6e4) sync(); if (!document.hidden && (today() !== shownDay || got === 'offline')) open(); });
+addEventListener('online', () => { sync(); if (got === 'offline') open(); });
 setInterval(() => { if (document.hidden) return; if (today() !== shownDay) return open(); const u = document.getElementById('until'); if (u) u.textContent = until(); }, 2e4);
 
 view = 'start'; got = shelf[today()] ? 'ready' : 'loading';
 show('home', 0); open();
+account.arrive().then(how => {
+  if (!how) return sync();
+  if (how === 'in') { saving = ''; show('account'); return sync(); }
+  acts.account(); if (how === 'failed') { trouble = 'That login didn’t work. Please try again.'; show('account', 0); }
+});
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => { /* Works online only. */ });

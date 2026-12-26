@@ -255,3 +255,12 @@ details h3{margin-top:18px}details .code{background:var(--key);margin-top:12px}d
 @keyframes rise{from{transform:translateY(60px);opacity:0}}
 @keyframes turn{to{rotate:1turn}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+
+/* Account */
+.login{margin-top:14px;width:100%}
+.doors{display:grid;gap:10px}
+.door{display:flex;align-items:center;justify-content:center;gap:12px}.door svg{width:22px;height:22px;flex:none}
+.door.google{background:#fff;color:#1f1f1f;box-shadow:inset 0 0 0 1.5px #747775}
+.door.github{background:#24292f;color:#fff}.door.apple{background:#000;color:#fff}
+@media(prefers-color-scheme:dark){.door.github,.door.apple{background:#fff;color:#000}}
+.foot .more{color:var(--ink)}
