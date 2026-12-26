@@ -81,7 +81,10 @@ fn parse(script: &str) -> VecDeque<Step> {
             "merge" => Act::Judge(true),
             "block" => Act::Judge(false),
             "race" => Act::Race,
-            "copy" => Act::Copy,
+            "copy" => Act::Copy(false),
+            "hunt" => Act::Hunt(n()),
+            "prompt" => Act::Prompt,
+            "card" => Act::Card(crate::today()),
             "pick" => {
                 out.extend(arg.bytes().take(3).enumerate().map(|(i, b)| Step::Do(Act::Pick(i, b - b'0'))));
                 continue;
@@ -95,7 +98,7 @@ fn parse(script: &str) -> VecDeque<Step> {
             "agent" => Act::Steer(n()),
             "next" => Act::Stage,
             "size" => Act::Size(n().into()),
-            "share" => Act::Share,
+            "share" => Act::Share(false),
             "tiles" | "try" => {
                 out.extend(arg.bytes().map(|b| Step::Do(Act::Tile(b - b'0'))));
                 if name == "tiles" { continue }

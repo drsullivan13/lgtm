@@ -23,7 +23,7 @@ pub fn home(s: &Game, k: &Look) -> El {
         (Some(e), ..) => {
             let left = dates::minutes_left();
             talk = talk.child(head(&format!("{} out of 100", e.score))).child(line(format!(
-                "{}. Puzzle {} arrives in {} h {} min.", crate::game::verdict(e.score.into()), no(day) + 1, left / 60, left % 60)));
+                "{}. Puzzle {} arrives in {} h {} min.", s.past(day).map_or(crate::game::verdict(e.score.into()), |c| c.verdict()), no(day) + 1, left / 60, left % 60)));
             if s.past(day).is_some() { go.push(full("See and share your result", Act::Result(day)).key("go")) }
         }
         (None, Got::Ready, Some(p)) => {
@@ -53,8 +53,17 @@ pub fn home(s: &Game, k: &Look) -> El {
         .child(talk.children(pattern));
 
     let week = (!s.log.is_empty()).then(|| k.sides(col()).pt(30.0)
-        .child(row().justify_between().items_center().gap(12.0).child(k.title("Your last seven days", 24.0).shrink()).child(k.link("History", Act::History).key("history")))
+        .child(row().justify_between().items_center().gap(12.0).child(k.title("Your last seven days", 24.0).shrink()).child(k.link("History", Act::History, k.ink).key("history")))
         .child(row().mt(12.0).gap(GAP).children((day.saturating_sub(6)..=day).map(|d| cell(s, k, d, dates::initial(d).into())))));
+
+    let deck = s.deck();
+    let cards = (!deck.is_empty()).then(|| k.sides(col()).pt(30.0)
+        .child(k.title("Pattern cards", 24.0))
+        .child(k.soft("One for each pattern you’ve played. Keep them handy at work.").mt(4.0).mb(14.0))
+        .child(col().gap(10.0).children(deck.iter().map(|x| {
+            press(face(k), Act::Card(x.day)).key(format!("card-{}", x.day)).label(format!("{}. {}", x.p.topic, x.card().say)).padding(16.0)
+                .child(k.words(&x.p.topic, 20.0, 700.0, 1.3).color(k.on_sun)).child(k.body(&x.card().say).color(k.on_sun))
+        }))));
 
     let all = lessons::all();
     let next = s.next_id();
@@ -91,7 +100,27 @@ pub fn home(s: &Game, k: &Look) -> El {
     let saved = if s.saved_ok() { "Your scores are saved on this device only." } else { "Your scores couldn’t be saved on this device." };
     let foot = k.sides(col()).pt(28.0).pb(28.0 + k.safe[2]).child(k.words(saved, 15.0, 400.0, 1.5).color(k.soft));
     // The strip keeps the clock and battery on yellow while the page scrolls.
-    screen(el().h(k.safe[0]).fill(k.sun), col().child(hero).children(week).child(library).child(habits).child(foot), None)
+    screen(el().h(k.safe[0]).fill(k.sun), col().child(hero).children(week).children(cards).child(library).child(habits).child(foot), None)
+}
+
+/// The front of a pattern card.
+fn face(k: &Look) -> El { col().gap(4.0).radius(16.0).fill(k.sun).border_sides([0.0, 0.0, 10.0, 0.0], k.disc) }
+
+pub fn card(s: &Game, k: &Look) -> El {
+    let Some(kept) = &s.card else { return el() };
+    let x = kept.card();
+    let part = |name: &str, words: &str| col().child(k.bold(name)).child(k.body(words));
+    let body = page(k)
+        .child(face(k).px(18.0).pt(22.0).pb(32.0).child(k.h1(&kept.p.topic).color(k.on_sun)).child(k.body(&x.say).color(k.on_sun)))
+        .child(col().gap(6.0).child(k.title("Reach for it when", 20.0)).children(x.when.iter().map(|t| {
+            row().gap(10.0).child(k.body("•").a11y_hidden()).child(k.body(t).grow(1.0).min_w(0.0))
+        })))
+        .child(col().gap(8.0).child(k.title("Its shape", 20.0)).child(code(k, &x.code, None)))
+        .child(col().gap(12.0).child(part("Time", &x.time)).child(part("Space", &x.space)).child(part("Watch out for", &x.trap)))
+        .child(to_agent(s, k, &kept.p.tip))
+        .children(x.more.as_ref().map(|m| deeper(k, m)))
+        .pb(24.0 + k.safe[2]);
+    screen(bar(k, "Pattern card", None), body, None)
 }
 
 const GAP: f32 = 5.0;
@@ -171,7 +200,8 @@ pub fn lesson(s: &Game, c: &Play, k: &Look) -> El {
         .child(k.body(&p.idea[0]))
         .child(picture)
         .child(k.body(&p.idea[1]))
-        .child(k.body(format!("{lead} {}.", p.cue)).spans(vec![Span::new(0, lead.len()).weight(700.0)]));
+        .child(k.body(format!("{lead} {}.", p.cue)).spans(vec![Span::new(0, lead.len()).weight(700.0)]))
+        .children(p.more.as_ref().map(|m| deeper(k, m)));
     screen(bar(k, &p.topic, None), body, Some(dock(k, if c.m.started() { "Back to the puzzle" } else { "Start the puzzle" }, Act::Play, true)))
 }
 

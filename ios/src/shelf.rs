@@ -40,6 +40,9 @@ impl Shelf {
     }
     pub fn get(&self, day: u32) -> Option<&Arc<Puzzle>> { self.held.get(&day) }
 
+    /// The card for a pattern, from any puzzle that has one.
+    pub fn card(&self, topic: &str) -> Option<&Arc<Puzzle>> { self.held.values().find(|p| p.topic == topic && p.card.is_some()) }
+
     pub fn put(&mut self, day: u32, text: &str) -> Result<(), Bad> {
         let puzzle = puzzle::read(text)?;
         if self.get(day).is_none_or(|p| **p != puzzle) { self.keep(day, Arc::new(puzzle), text) }

@@ -25,6 +25,29 @@ pub struct Puzzle {
     pub race: Race,
     pub tip: String,
     pub kind: Kind,
+    /// What to keep about the pattern.
+    pub card: Option<Card>,
+    /// The page to read next.
+    pub more: Option<Link>,
+}
+
+/// The pattern on one card, to use at work.
+#[derive(Debug, PartialEq)]
+pub struct Card {
+    pub say: String,
+    pub when: Vec<String>,
+    pub code: Vec<String>,
+    pub time: String,
+    pub space: String,
+    pub trap: String,
+    pub more: Option<Link>,
+}
+
+/// A web page. It always starts with https.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Link {
+    pub name: String,
+    pub url: String,
 }
 
 #[derive(Debug, PartialEq)]
@@ -105,6 +128,8 @@ pub struct Reply {
     pub code: Vec<String>,
     pub ok: bool,
     pub verdict: String,
+    /// The line with the bug, and that line corrected.
+    pub bug: Option<(u8, String)>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -199,6 +224,8 @@ fn build(v: &Value, kind: &str, topic: String, work: [Vec<u64>; 2]) -> Option<Pu
         viz: viz?,
         cost: question(cost, strings(cost, "o", 4..=4)?)?,
         tip: string(steer, "tip")?,
+        card: v.get("card").and_then(card),
+        more: v.get("more").and_then(link),
         kind: match kind {
             "build" => Kind::Build(lines(v, steer)?),
             "review" => Kind::Review(pull(v.get("pr")?)?, reply(v, steer)?),
@@ -277,8 +304,37 @@ fn hands(v: &Value) -> Option<Hands> {
     })
 }
 
+/// Extras: a puzzle is still worth playing without them.
+fn card(v: &Value) -> Option<Card> {
+    Some(Card {
+        say: string(v, "say")?,
+        when: strings(v, "when", 1..=5)?,
+        code: strings(v, "code", 1..=12)?,
+        time: string(v, "time")?,
+        space: string(v, "space")?,
+        trap: string(v, "trap")?,
+        more: v.get("more").and_then(link),
+    })
+}
+fn link(v: &Value) -> Option<Link> {
+    let (name, url) = (v.index(0)?.as_str()?, v.index(1)?.as_str()?);
+    let safe = url.len() <= 500 && url.strip_prefix("https://").is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_alphanumeric()))
+        && url.chars().all(|c| c.is_ascii_graphic());
+    (safe && !name.trim().is_empty()).then(|| Link { name: name.to_owned(), url: url.to_owned() })
+}
+
 fn reply(v: &Value, steer: &Value) -> Option<Reply> {
     let fix = v.get("fix")?;
+    let code = strings(fix, "code", 1..=40)?;
+    let ok = fix.get("ok")?.as_bool()?;
+    let bug = match fix.get("a") {
+        Some(a) if !ok && !a.is_null() => {
+            let line = below(fix, "a", code.len())?;
+            if code[usize::from(line)].trim().is_empty() { return None }
+            Some((line, string(fix, "now")?))
+        }
+        _ => None,
+    };
     let parts: Option<Vec<Part>> = list(steer, "parts", 3..=3)?.iter().map(|x| {
         let options = strings(x, "o", 3..=3)?;
         Some(Part { answer: below(x, "a", options.len())?, options })
@@ -287,8 +343,9 @@ fn reply(v: &Value, steer: &Value) -> Option<Reply> {
         parts: parts?.try_into().ok()?,
         why: string(steer, "why")?,
         say: string(fix, "say")?,
-        code: strings(fix, "code", 1..=40)?,
-        ok: fix.get("ok")?.as_bool()?,
+        code,
+        ok,
+        bug,
         verdict: string(fix, "why")?,
     })
 }

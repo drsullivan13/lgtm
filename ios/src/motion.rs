@@ -12,6 +12,8 @@ pub enum Show {
     Race,
     Recover,
     Count,
+    /// The stamp lands and stays a moment. All looks fine.
+    Stamp,
 }
 
 const FOLD: f64 = 0.11;
@@ -19,6 +21,7 @@ const TURN: f64 = 0.24;
 const RACE: f64 = 2.4;
 const BAR: f64 = 1.1;
 const COUNT: f64 = 0.9;
+const STAMP: f64 = 1.0;
 
 #[derive(Default)]
 pub struct Motion {
@@ -41,8 +44,9 @@ impl Motion {
     fn play(&mut self, show: Show) { *self = Motion { show: Some(show), ..Motion::default() } }
     fn playing(&self, show: &Show) -> Option<f64> { (self.show.as_ref() == Some(show)).then_some(self.at) }
 
-    /// Taps wait while the lines turn over.
-    pub fn busy(&self) -> bool { matches!(self.show, Some(Show::Flip { .. })) }
+    /// Taps wait while the lines turn over, or while the stamp is down.
+    pub fn busy(&self) -> bool { matches!(self.show, Some(Show::Flip { .. } | Show::Stamp)) }
+    pub fn stamping(&self) -> bool { self.show == Some(Show::Stamp) }
     /// For the lines turning over: the try, and for each slot the mark it shows by now and its angle.
     pub fn flip(&self) -> Option<([u8; 5], [(Option<u8>, f32); 5])> {
         let Some(Show::Flip { guess, marks, fresh }) = &self.show else { return None };
@@ -105,6 +109,7 @@ impl Game {
             Show::Race => RACE,
             Show::Recover => BAR + 0.3,
             Show::Count => COUNT,
+            Show::Stamp => STAMP,
         };
         if *show == Show::Recover && m.turned == 0 { m.turned = 1; good(tx) }
         if m.at < length {
@@ -114,7 +119,7 @@ impl Game {
         let done = m.show.take();
         match done {
             Some(Show::Race) => tx.haptic(Haptic::Impact(ImpactStrength::Light)),
-            Some(Show::Count) if self.cur.as_ref().is_some_and(|c| c.score() >= 80) => { self.motion.glow = true; good(tx) }
+            Some(Show::Count) if self.cur.as_ref().is_some_and(|c| c.score() >= 80 && !c.shipped_bug()) => { self.motion.glow = true; good(tx) }
             _ => {}
         }
         (true, done)

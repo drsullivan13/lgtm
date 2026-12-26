@@ -37,12 +37,28 @@ pub enum Act {
     Pick(usize, u8),
     Post,
     Judge(bool),
+    Hunt(u8),
     Stage,
     Size(usize),
     Race,
     Answers,
-    Share,
-    Copy,
+    /// These two are about the prompt for an agent, or else the score.
+    Share(bool),
+    Copy(bool),
+    Prompt,
+    /// Opens the prompt in one of `AGENTS`.
+    Agent(usize),
+    /// The card of the pattern played on this day.
+    Card(u32),
+    /// The page to read next.
+    Deeper,
+}
+
+const AGENTS: [(&str, &str); 2] = [("Claude", "https://claude.ai/new?q="), ("ChatGPT", "https://chatgpt.com/?q=")];
+
+/// Text for a link, as `encodeURIComponent` writes it.
+pub fn encoded(t: &str) -> String {
+    t.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&b) { char::from(b).to_string() } else { format!("%{b:02X}") }).collect()
 }
 
 pub fn act(s: &mut Game, act: Act, tx: &mut Tx) {
@@ -108,11 +124,18 @@ pub fn act(s: &mut Game, act: Act, tx: &mut Tx) {
             tx.scroll_to_y("scroll", 0.0);
         }
         Act::Judge(merge) => {
-            let Some(right) = s.judge(merge) else { return };
-            buzz(tx, right);
-            say(tx, rounds::judged(s));
-            tx.scroll_into_view("note");
-            if s.cur.as_ref().is_some_and(|c| matches!(c.p.kind, crate::puzzle::Kind::Case(..))) { s.play_when_seen(Show::Recover) }
+            if s.judge(merge).is_none() { return }
+            if !s.cur.as_ref().is_some_and(|c| c.hunting()) { return settled(s, tx) }
+            if !merge || s.calm.get() { return alarm(s, tx) }
+            // It looks fine for a moment. Then it doesn't.
+            s.play_motion(Show::Stamp, tx);
+            buzz(tx, true);
+        }
+        Act::Hunt(line) => {
+            if s.hunt(line).is_none() { return }
+            if !s.cur.as_ref().is_some_and(|c| c.hunting()) { return settled(s, tx) }
+            buzz(tx, false);
+            say(tx, "That line is fine. One try left.");
         }
         Act::Stage => {
             s.next_stage();
@@ -125,19 +148,26 @@ pub fn act(s: &mut Game, act: Act, tx: &mut Tx) {
         },
         Act::Race => s.play_motion(Show::Race, tx),
         Act::Answers => s.answers = !s.answers,
-        Act::Share => if let Some(t) = s.share_text() {
-            tx.share(Share::new().text(t), "share", |s: &mut Game, result, tx| {
+        Act::Share(prompt) => if let Some(t) = if prompt { s.prompt_text() } else { s.share_text() } {
+            tx.share(Share::new().text(t), if prompt { "hand" } else { "share" }, move |s: &mut Game, result, tx| {
                 s.shared = match result {
-                    Ok(Some(_)) => Some("Shared"),
+                    Ok(Some(_)) => Some((prompt, "Shared")),
                     Ok(None) => None,
-                    Err(_) => Some("Sharing didn’t work. Try again."),
+                    Err(_) => Some((prompt, "Sharing didn’t work. Try again.")),
                 };
-                if let Some(t) = s.shared { say(tx, t) }
+                if let Some((_, t)) = s.shared { say(tx, t) }
             });
         },
-        Act::Copy => if let Some(t) = s.share_text() {
+        Act::Prompt => s.prompt = !s.prompt,
+        Act::Agent(i) => if let Some(t) = s.prompt_text() { visit(&format!("{}{}", AGENTS[i].1, encoded(&t)), tx) },
+        Act::Card(day) => s.open_card(day),
+        Act::Deeper => {
+            let link = if s.screen == Screen::Card { s.card.as_ref().and_then(|x| x.card().more.as_ref()) } else { s.cur.as_ref().and_then(|c| c.p.more.as_ref()) };
+            if let Some(link) = link { visit(&link.url, tx) }
+        }
+        Act::Copy(prompt) => if let Some(t) = if prompt { s.prompt_text() } else { s.share_text() } {
             tx.copy(t);
-            s.copied = true;
+            s.copied = Some(prompt);
             tx.haptic(Haptic::Selection);
             say(tx, "Copied.");
         },
@@ -147,8 +177,36 @@ pub fn act(s: &mut Game, act: Act, tx: &mut Tx) {
 /// Runs at the start of a frame while something moves.
 pub fn tick(s: &mut Game, now: f64, tx: &mut Tx) -> bool {
     let (changed, done) = s.tick(now, tx);
-    if matches!(done, Some(Show::Flip { .. })) { marked(s, tx) }
+    match done {
+        Some(Show::Flip { .. }) => marked(s, tx),
+        Some(Show::Stamp) => alarm(s, tx),
+        _ => {}
+    }
     changed
+}
+
+/// There's a bug in the code they just decided on.
+fn alarm(s: &mut Game, tx: &mut Tx) {
+    s.alarm();
+    let blocked = s.cur.as_ref().is_some_and(|c| c.m.verdict == Some(false));
+    if blocked { tx.haptic(Haptic::Selection) } else { buzz(tx, false) }
+    let start = if blocked { "Good call." } else { "Not so fast." };
+    say(tx, &format!("{start} {} {}", rounds::SNEAKY, rounds::hint(false)));
+}
+
+/// The last round is over: stamp the code, say what happened, and show the app recovering.
+fn settled(s: &mut Game, tx: &mut Tx) {
+    let Some(c) = &s.cur else { return };
+    let case = matches!(c.p.kind, crate::puzzle::Kind::Case(..));
+    buzz(tx, c.won());
+    say(tx, rounds::judged(c));
+    tx.scroll_into_view("note");
+    if case { s.play_when_seen(Show::Recover) }
+}
+
+/// Opens a web page. Only `https` addresses get here.
+fn visit(url: &str, tx: &mut Tx) {
+    if tx.open_url(url).is_err() { say(tx, "That page didn’t open.") }
 }
 
 /// The lines of a try have turned over.
@@ -206,6 +264,9 @@ struct Look {
     on_sun: Color,
     disc: Color,
     white: Color,
+    /// Behind a line of code that goes, and one that comes.
+    minus: Color,
+    plus: Color,
     /// The user's text size.
     zoom: f32,
     /// Safe areas: top, right, bottom, left.
@@ -236,6 +297,8 @@ impl Look {
             on_sun: Color::srgb(0x17161c),
             disc: Color::srgb(0xff5a36),
             white: Color::srgb(0xffffff),
+            minus: pick(0xffd9cf, 0x5a2a20),
+            plus: pick(0xcdeedd, 0x164a37),
             zoom: cx.system_text_scale().clamp(0.85, 1.6),
             safe,
             width: vw - safe[1].max(SIDE) - safe[3].max(SIDE),
@@ -274,9 +337,9 @@ impl Look {
         self.button(label, to, Color::srgba(0), ink).border(2.0, ink)
     }
     /// An underlined word to tap.
-    fn link(&self, label: &str, to: Act) -> El {
+    fn link(&self, label: &str, to: Act, ink: Color) -> El {
         press(row(), to).label(label).min_h(44.0).min_w(44.0).items_center()
-            .child(self.bold(label).spans(vec![rune::Span::new(0, label.len()).underline(self.ink)]))
+            .child(self.bold(label).color(ink).spans(vec![rune::Span::new(0, label.len()).underline(ink)]).shrink())
     }
     /// Slides in the way the screen arrives.
     fn slide(&self, e: El) -> El { play(e, if self.turn < 0 { BACK } else { FORWARD }, self.turn != 0) }
@@ -295,6 +358,7 @@ pub fn view(s: &Game, cx: &mut Cx<Game>) -> El {
         (Some(c), Screen::Play) => rounds::round(s, c, &k),
         (Some(c), Screen::Result) => result::result(s, c, &k),
         (_, Screen::History) => pages::history(s, &k),
+        (_, Screen::Card) if s.card.is_some() => pages::card(s, &k),
         _ => pages::home(s, &k),
     };
     // Every visit has its own key, so each screen opens at the top.
@@ -340,6 +404,35 @@ fn why(k: &Look, title: impl Into<String>, words: &str, now: bool) -> El {
 }
 fn tip(k: &Look, title: &str, words: &str) -> El {
     note(k).fill(k.sun).child(k.title(title, 20.0).color(k.on_sun)).child(k.body(words).color(k.on_sun))
+}
+/// A line to tap that shows more under it, or less.
+fn opener(k: &Look, label: &'static str, open: bool, to: Act, ink: Color) -> El {
+    let arrow = if open { [[2.0, 5.0], [7.0, 10.0], [12.0, 5.0]] } else { [[5.0, 2.0], [10.0, 7.0], [5.0, 12.0]] };
+    press(row(), to).label(label).expanded(open).min_h(48.0).gap(10.0).items_center()
+        .child(el().size(14.0, 14.0).a11y_hidden().shape(Shape::new().stroke(arrow, 2.5, ink)))
+        .child(k.words(label, 18.0, 700.0, 1.4).color(ink).shrink())
+}
+/// The habit from a puzzle, and a prompt to use its pattern in their own code.
+fn to_agent(s: &Game, k: &Look, words: &str) -> El {
+    let ink = k.on_sun;
+    let prompt = s.prompt.then(|| s.prompt_text()).flatten()
+        .map(|t| el().fill(k.white.alpha(0.35)).radius(12.0).padding(12.0).child(k.words(t, 16.0, 400.0, 1.5).color(ink).shrink()).key("prompt-text"));
+    let copy = if s.copied == Some(true) { "Copied" } else { "Copy" };
+    let agents = AGENTS.iter().enumerate().map(|(i, (name, _))| k.link(name, Act::Agent(i), ink).key(format!("agent-{i}")).role("link").label(format!("Open it in {name}")));
+    let mut open = row().flex_wrap().items_center().gaps(0.0, 6.0).child(k.body("Or open it in").color(ink));
+    for (i, link) in agents.enumerate() { open = open.children((i > 0).then(|| k.body("or").color(ink))).child(link) }
+    tip(k, "Take this to your agent", words)
+        .child(opener(k, "Get a prompt for your own code", s.prompt, Act::Prompt, ink).key("prompt"))
+        .children(prompt)
+        .child(row().key("prompt-send").gap(10.0).mt(4.0)
+            .child(k.button("Send to your agent", Act::Share(true), ink, k.white).key("hand").grow(1.6).flex_basis(0.0))
+            .child(k.outline(copy, Act::Copy(true), ink).key("copy-prompt").grow(1.0).flex_basis(0.0)))
+        .children(s.shared.filter(|x| x.0).map(|x| k.body(x.1).color(ink).align(Align::Center).key("prompt-sent")))
+        .child(open.key("agents"))
+}
+/// The page to read next.
+fn deeper(k: &Look, link: &crate::puzzle::Link) -> El {
+    col().child(k.body("Go deeper:")).child(k.link(&link.name, Act::Deeper, k.ink).key("deeper").role("link"))
 }
 /// What someone said, or what people see.
 fn said(k: &Look, who: &str) -> El {

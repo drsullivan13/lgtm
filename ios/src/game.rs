@@ -5,7 +5,7 @@ use crate::engine;
 use crate::lessons;
 use crate::motion::Motion;
 use crate::net::SITE;
-use crate::puzzle::{Bad, Hands, Kind, Puzzle, Symptom};
+use crate::puzzle::{Bad, Reply, Card, Hands, Kind, Puzzle, Symptom};
 use crate::shelf::{Answer, Shelf};
 use rune::Tx;
 use rune::prefs::Prefs;
@@ -27,6 +27,7 @@ pub enum Screen {
     Lesson,
     Play,
     Result,
+    Card,
 }
 
 /// How getting today's puzzle went.
@@ -63,6 +64,25 @@ pub struct Moves {
     pub sends: Vec<[u8; 3]>,
     pub pick: [Option<u8>; 3],
     pub verdict: Option<bool>,
+    /// The lines tapped to find the bug. Saves from before there was a hunt have none.
+    pub hunt: Option<Vec<u8>>,
+}
+
+/// How many tries there are to find the bug.
+const HUNTS: usize = 2;
+
+/// A pattern someone has played.
+#[derive(Clone, Debug)]
+pub struct Kept {
+    /// The latest puzzle with this pattern.
+    pub day: u32,
+    pub p: Arc<Puzzle>,
+    /// The puzzle that the card comes from.
+    from: Arc<Puzzle>,
+}
+
+impl Kept {
+    pub fn card(&self) -> &Card { self.from.card.as_ref().expect("the deck only has puzzles with a card") }
 }
 
 /// Moves together with the puzzle they were made in.
@@ -124,9 +144,15 @@ pub struct Game {
     /// The month in the calendar, counted from year 0.
     pub month: u32,
     pub just: Option<Just>,
-    pub shared: Option<&'static str>,
-    pub copied: bool,
+    /// How sharing went: the prompt for an agent, or the score.
+    pub shared: Option<(bool, &'static str)>,
+    /// What was copied: the prompt for an agent, or the score.
+    pub copied: Option<bool>,
     pub answers: bool,
+    /// The prompt for an agent is open to read.
+    pub prompt: bool,
+    /// The pattern card on screen.
+    pub card: Option<Kept>,
     pub from_history: bool,
     pub motion: Motion,
     /// The phone asks for less motion. The view keeps this up to date.
@@ -153,17 +179,54 @@ impl Play {
     pub fn solved(&self) -> Vec<u32> {
         let (m, p) = (&self.m, &self.p);
         let cost = solved_on(&m.cost, &p.cost.answer);
-        let last = |r: &crate::puzzle::Reply| [solved_on(&m.sends, &r.parts.each_ref().map(|x| x.answer)), u32::from(m.verdict == Some(r.ok))];
+        let last = |r: &Reply| [solved_on(&m.sends, &r.parts.each_ref().map(|x| x.answer)), self.judged(r)];
         match &p.kind {
             Kind::Build(b) => vec![solved_on(&m.tries, &ANSWER), cost, solved_on(&m.steer, &b.steer.answer)],
             Kind::Review(pr, r) => { let [a, b] = last(r); vec![solved_on(&m.find, &pr.answer), cost, a, b] }
             Kind::Case(_, h, r) => { let [a, b] = last(r); vec![cost, solved_on(&m.hands, &h.answer), a, b] }
         }
     }
+    /// The last round: 1 is right, 2 is a bug that was blocked but not found, and 0 is wrong or not finished.
+    fn judged(&self, r: &Reply) -> u32 {
+        if self.m.verdict != Some(r.ok) || self.hunting() { return 0 }
+        if r.ok || self.m.hunt.as_ref().is_none_or(Vec::is_empty) || self.found() { 1 } else { 2 }
+    }
+    /// They have decided, there is a bug, and there are tries left to find its line.
+    pub fn hunting(&self) -> bool {
+        self.m.verdict.is_some() && self.p.reply().is_some_and(|r| !r.ok && r.bug.is_some())
+            && self.m.hunt.as_ref().is_some_and(|h| h.len() < HUNTS) && !self.found()
+    }
+    pub fn found(&self) -> bool {
+        let bug = self.p.reply().and_then(|r| r.bug.as_ref());
+        self.m.hunt.as_ref().zip(bug).is_some_and(|(h, (line, _))| h.contains(line))
+    }
+    pub fn shipped_bug(&self) -> bool { self.m.verdict == Some(true) && self.p.reply().is_some_and(|r| !r.ok) }
+    pub fn verdict(&self) -> &'static str { if self.shipped_bug() { "Shipped it, bug included" } else { verdict(self.score()) } }
+    /// How each round went: its name, whether it was solved, and how.
+    pub fn went(&self) -> Vec<(&'static str, bool, String)> {
+        let names: &[&str] = match self.p.kind {
+            Kind::Build(_) => &["Build it", "Price it", "Check your agent"],
+            Kind::Review(..) => &["Find it", "Price it", "Tell your agent", "Merge it?"],
+            Kind::Case(..) => &["Read the signs", "Work it out", "Brief your agent", "Merge it?"],
+        };
+        self.solved().into_iter().zip(self.used()).zip(names).enumerate().map(|(i, ((x, (_, most)), name))| {
+            let how = match (self.p.reply().filter(|_| i == 3).map(|r| r.ok), x) {
+                (Some(true), 1..) => "Shipped good code".into(),
+                (Some(true), 0) => "Blocked good code".into(),
+                (Some(false), 1) => "Caught the bug".into(),
+                (Some(false), 0) => "Shipped a bug".into(),
+                (Some(false), _) => "Blocked it, didn’t find the bug".into(),
+                (None, 0) => "Missed".into(),
+                (None, 1) => "First try".into(),
+                (None, x) => format!("Try {x} of {most}"),
+            };
+            (*name, x > 0, how)
+        }).collect()
+    }
     /// For each round, the tries used and the tries there are.
     fn used(&self) -> Vec<(usize, usize)> {
         let m = &self.m;
-        let judged = usize::from(m.verdict.is_some());
+        let judged = usize::from(m.verdict.is_some() && !self.hunting());
         match self.p.kind {
             Kind::Build(_) => vec![(m.tries.len(), 5), (m.cost.len(), 2), (m.steer.len(), 2)],
             Kind::Review(..) => vec![(m.find.len(), 4), (m.cost.len(), 2), (m.sends.len(), 3), (judged, 1)],
@@ -209,9 +272,12 @@ impl Moves {
 
 /// Whether these moves could have been made in this puzzle.
 fn fits(m: &Moves, p: &Puzzle) -> bool {
-    let reply = |r: &crate::puzzle::Reply| {
+    let reply = |r: &Reply| {
+        let hunt = m.hunt.as_deref().unwrap_or_default();
         m.sends.len() <= 3
             && m.sends.iter().flat_map(|s| s.iter().zip(&r.parts)).all(|(x, part)| usize::from(*x) < part.options.len())
+            && hunt.len() <= if r.bug.is_some() && m.verdict.is_some() { HUNTS } else { 0 }
+            && hunt.iter().all(|x| usize::from(*x) < r.code.len())
             && m.pick.iter().zip(&r.parts).all(|(x, part)| x.is_none_or(|x| usize::from(x) < part.options.len()))
     };
     let thing = |h: &Hands, i: &u8| usize::from(*i) < h.things.len();
@@ -234,8 +300,8 @@ impl Game {
         let shelf = Shelf::open(dir, played.chain(daily.as_ref().map(|m| m.day)).chain(today..=today + AHEAD).collect::<std::collections::BTreeSet<_>>());
         Game {
             log, daily, runs, cur: None, got: if shelf.get(today).is_some() { Got::Ready } else { Got::Loading },
-            screen: Screen::Home, visit: 0, turn: 0, frame: 0, size: 0, month: 0, just: None, shared: None, copied: false,
-            answers: false, from_history: false, motion: Motion::default(), calm: Cell::new(false),
+            screen: Screen::Home, visit: 0, turn: 0, frame: 0, size: 0, month: 0, just: None, shared: None, copied: None,
+            answers: false, prompt: false, card: None, from_history: false, motion: Motion::default(), calm: Cell::new(false),
             clock, fetch, opened: false, minutes: -1, shown_day: today, prefs, shelf,
         }
     }
@@ -312,7 +378,7 @@ impl Game {
     /// The app can stay open overnight, so look for a new day when it comes back.
     pub fn came_back(&mut self) {
         let new = self.today() != self.shown_day;
-        if new && matches!(self.screen, Screen::Home | Screen::Result | Screen::History) { self.show(Screen::Home, 0) }
+        if new && matches!(self.screen, Screen::Home | Screen::Result | Screen::History | Screen::Card) { self.show(Screen::Home, 0) }
         if new || self.got == Got::Offline { self.open() }
     }
 
@@ -374,8 +440,9 @@ impl Game {
         self.visit += 1;
         self.just = None;
         self.shared = None;
-        self.copied = false;
+        self.copied = None;
         self.answers = false;
+        self.prompt = false;
         self.motion.stop();
         self.size = self.cur.as_ref().map_or(0, |c| c.p.race.sizes.len() - 1);
     }
@@ -405,6 +472,8 @@ impl Game {
             m.next = Some(0);
             m.bank = engine::shuffle(seed, 8);
             m.opts = engine::shuffle(seed.wrapping_add(7), 4);
+        } else {
+            m.hunt = Some(vec![]);
         }
         m
     }
@@ -541,13 +610,60 @@ impl Game {
         if hits == 3 { self.keep(); self.show(Screen::Play, 1) } else { self.just = Some(Just::Sent); self.keep() }
         Some(hits)
     }
-    pub fn judge(&mut self, merge: bool) -> Option<bool> {
-        let c = self.cur.as_mut().filter(|c| !c.over())?;
+    pub fn judge(&mut self, merge: bool) -> Option<()> {
+        let c = self.cur.as_mut().filter(|c| !c.over() && c.m.verdict.is_none() && c.p.reply().is_some())?;
         c.m.verdict = Some(merge);
-        let right = c.p.reply()?.ok == merge;
         self.just = Some(Just::Judged);
         self.keep();
-        Some(right)
+        Some(())
+    }
+    /// There's a bug, so the next job is to find it.
+    pub fn alarm(&mut self) {
+        self.show(Screen::Play, 0);
+        self.just = Some(Just::Judged);
+    }
+    pub fn hunt(&mut self, line: u8) -> Option<()> {
+        let c = self.cur.as_mut().filter(|c| c.hunting())?;
+        let blank = c.p.reply()?.code.get(usize::from(line))?.trim().is_empty();
+        c.m.hunt.as_mut().filter(|h| !blank && !h.contains(&line))?.push(line);
+        self.just = Some(if c.hunting() { Just::Wrong(line) } else { Just::Judged });
+        self.keep();
+        Some(())
+    }
+
+    // Pattern cards.
+
+    /// One card for each pattern people have played, latest first.
+    pub fn deck(&self) -> Vec<Kept> {
+        let mut deck: Vec<Kept> = vec![];
+        for e in self.log.iter().rev().filter(|e| e.moves.as_ref().is_none_or(|m| m.id.is_none())) {
+            let Some(p) = self.shelf.get(e.day).filter(|p| deck.iter().all(|x| x.p.topic != p.topic)) else { continue };
+            if let Some(from) = self.shelf.card(&p.topic) { deck.push(Kept { day: e.day, p: p.clone(), from: from.clone() }) }
+        }
+        deck
+    }
+    pub fn open_card(&mut self, day: u32) {
+        let Some(card) = self.deck().into_iter().find(|x| x.day == day) else { return };
+        self.card = Some(card);
+        self.show(Screen::Card, 1);
+    }
+    /// Something to paste into any coding agent, so the lesson lands in people's own code.
+    pub fn prompt_text(&self) -> Option<String> {
+        let kept = self.card.as_ref().filter(|_| self.screen == Screen::Card);
+        let p = kept.map(|x| &x.p).or(self.cur.as_ref().map(|c| &c.p))?;
+        let deck = self.deck();
+        let card = kept.or(deck.iter().find(|x| x.p.topic == p.topic)).map(Kept::card);
+        let say = p.card.as_ref().or(card).map_or(&p.idea[0], |c| &c.say);
+        Some(format!("I just practiced this pattern: {}. {say} I reach for it when {}.
+
+Help me use it in my own code:
+1. Look for up to three places where it would help. If you can’t see my code, ask me to paste some.
+2. For each one, show me the lines, how time and memory grow today, and how they would grow after the change.
+3. Tell me which one matters most with realistic data. If none do, say so.
+4. Before you change anything, ask me one question to check that I understand why it works.
+5. Then make the change, and prove it: compare it with the old version on small random inputs, and time it at two sizes.
+
+A habit I’m building: {}", p.topic, p.cue, p.tip))
     }
 
     /// On to the next round, or to the score after the last one.
@@ -581,8 +697,8 @@ impl Game {
         let row = |marks: &mut dyn Iterator<Item = u8>| marks.map(|x| ["⬛", "🟨", "🟩"][usize::from(x)]).collect::<String>();
         let hit = |picks: &[u8], answer: u8| row(&mut picks.iter().map(|x| if *x == answer { 2 } else { 0 }));
         let mut out = vec![
-            format!("{} {}{} {}", if score >= 60 { "👍" } else { "👀" }, APP_NAME, if c.practice || m.day < dates::FIRST { String::new() } else { format!(" #{}", no(m.day)) }, p.title),
-            format!("{score}/100 “{}”", verdict(score)), String::new(),
+            format!("{} {}{} {}", if c.shipped_bug() { "🐛" } else if score >= 60 { "👍" } else { "👀" }, APP_NAME, if c.practice || m.day < dates::FIRST { String::new() } else { format!(" #{}", no(m.day)) }, p.title),
+            format!("{score}/100 “{}”", c.verdict()), String::new(),
         ];
         match &p.kind {
             Kind::Build(_) => {
@@ -602,12 +718,14 @@ impl Game {
                 out.push(format!("{price} {}", hit(&m.cost, p.cost.answer)));
                 let sends: Vec<_> = m.sends.iter().map(|x| row(&mut x.iter().zip(&r.parts).map(|(x, part)| if *x == part.answer { 2 } else { 0 }))).collect();
                 out.push(format!("💬 {}", sends.join(" ")));
-                out.push(format!("🚢 {}", match (s[3] > 0, r.ok) {
-                    (true, true) => "Shipped it",
-                    (true, false) => "Blocked a sneaky bug",
-                    (false, true) => "Blocked perfectly good code",
-                    (false, false) => "Shipped a sneaky bug",
-                }));
+                out.push(match (s[3], r.ok) {
+                    (1.., true) => "🚢 Shipped it",
+                    (0, true) => "🛑 Blocked perfectly good code",
+                    (1, false) => "🛡️ Caught a sneaky bug",
+                    (2.., false) => "🛡️ Blocked a bug I couldn’t find",
+                    (0, false) if c.found() => "🐛 Shipped a sneaky bug, then found it",
+                    (0, false) => "🐛 Shipped a sneaky bug",
+                }.to_owned());
                 out.push(String::new());
             }
         }
@@ -670,6 +788,7 @@ fn write_moves(m: &Moves) -> Value {
         ("sends", Value::Array(m.sends.iter().map(|t| numbers(t)).collect())),
         ("pick", maybe(&m.pick)),
         ("verdict", m.verdict.map_or(Value::Null, Value::from)),
+        ("hunt", m.hunt.as_ref().map_or(Value::Null, |h| numbers(h))),
     ])
 }
 
@@ -709,6 +828,7 @@ fn read_moves(v: &Value) -> Option<Moves> {
         sends: fixed(read_lists(v.get("sends"))?)?,
         pick: read_maybe(v.get("pick"))?,
         verdict: v.get("verdict").and_then(Value::as_bool),
+        hunt: match v.get("hunt").filter(|x| !x.is_null()) { Some(x) => Some(read_numbers(Some(x))?), None => None },
     };
     let mixed = |list: &[u8], n: u8| { let mut l = list.to_vec(); l.sort_unstable(); l.is_empty() || l == (0..n).collect::<Vec<_>>() };
     if !mixed(&m.bank, 8) || !mixed(&m.opts, 4) || !m.held.is_sorted_by(|a, b| a < b) { return None }

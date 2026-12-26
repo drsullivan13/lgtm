@@ -128,6 +128,7 @@ impl Phone {
             self.tap("next");
             self.tap("next");
             self.tap(if r.ok { "yes" } else { "no" });
+            if let Some((line, _)) = &r.bug { self.tap(&format!("hunt-{line}")) }
             self.tap("next");
         }
         self.wait(1.2);
@@ -187,6 +188,7 @@ fn a_case_by_touch_is_saved_and_played_once() {
     p.sees("Second draft, much clearer");
     p.tap("next");
     p.tap(if r.ok { "yes" } else { "no" });
+    if let Some((line, _)) = &r.bug { p.tap(&format!("hunt-{line}")) }
     p.wait(2.0);
     assert!(p.find("stamp").is_some() && p.find("recovery").is_some());
     p.tap("next");
@@ -254,8 +256,8 @@ fn a_review_by_touch() {
     assert_eq!(p.rt.state.just, Some(Just::Judged));
     p.tap("next");
     let text = p.rt.state.share_text().unwrap();
-    let ship = if r.ok { "Blocked perfectly good code" } else { "Shipped a sneaky bug" };
-    assert!(text.contains(&format!("\n\n🔍 ⬛🟩\n💸 🟩\n💬 🟩🟩🟩\n🚢 {ship}\n\n⚡ ")), "{text}");
+    let ship = if r.ok { "🛑 Blocked perfectly good code" } else { "🐛 Shipped a sneaky bug" };
+    assert!(text.contains(&format!("\n\n🔍 ⬛🟩\n💸 🟩\n💬 🟩🟩🟩\n{ship}\n\n⚡ ")), "{text}");
 }
 
 #[test]
@@ -295,11 +297,17 @@ fn every_kind_can_be_lost() {
             p.sees("Third draft, but it lands");
             p.tap("next");
             p.tap(if r.ok { "no" } else { "yes" });
+            p.wait(1.2);
+            if let Some((bug, _)) = &r.bug {
+                for i in (0..r.code.len()).filter(|i| *i != usize::from(*bug) && !r.code[*i].trim().is_empty()).take(2) { p.tap(&format!("hunt-{i}")) }
+                p.sees("× You shipped a bug");
+            }
             p.tap("next");
         }
         let score = p.rt.state.log[0].score;
         assert!(score < 40, "{score}");
-        assert!(p.rt.state.share_text().unwrap().starts_with("👀 LGTM #"));
+        let start = if q.reply().is_some_and(|r| !r.ok) { "🐛 LGTM #" } else { "👀 LGTM #" };
+        assert!(p.rt.state.share_text().unwrap().starts_with(start));
     }
 }
 
@@ -554,13 +562,26 @@ fn tour(p: &mut Phone, mut look: impl FnMut(&mut Phone, &str)) {
         p.s().next_stage();
         at(p, "verdict");
         p.s().judge(!r.ok);
+        if let Some((bug, _)) = &r.bug {
+            p.s().alarm();
+            at(p, "alarm");
+            p.s().hunt((0..r.code.len() as u8).find(|i| i != bug && !r.code[usize::from(*i)].trim().is_empty()).unwrap());
+            at(p, "alarm, one wrong");
+            p.s().hunt(*bug);
+        }
         at(p, "judged");
         p.s().next_stage();
     }
     at(p, "result");
     p.s().answers = true;
+    p.s().prompt = true;
     p.rt.frame(0.0);
     at(p, "answers");
+    if let Some(day) = p.rt.state.deck().first().map(|x| x.day) {
+        p.s().open_card(day);
+        p.s().prompt = true;
+        at(p, "card");
+    }
 }
 
 /// Everything stays on the screen, and everything to tap is big enough. Eight things in a row may be narrower.
@@ -571,7 +592,7 @@ fn fits(p: &mut Phone, width: f32, name: &str) {
         let r = e.rect;
         let rays = r[2] > 1000.0;
         assert!(rays || r[0] >= -0.5 && r[0] + r[2] <= width + 0.5, "{name}: {:?} {:?} is off the side at {r:?}", e.key, e.text);
-        if e.role == "button" || e.role == "slider" {
+        if e.role == "button" || e.role == "slider" || e.role == "link" {
             // On the narrowest phone, seven days in a row can't reach 44 points either.
             let narrow = e.key.as_deref().is_some_and(|k| k.starts_with("thing-") || k.starts_with("day-") && width < 375.0);
             assert!(r[3] >= 43.9 && r[2] >= if narrow { 31.0 } else { 43.9 }, "{name}: {:?} is only {r:?}", e.key);
@@ -683,6 +704,7 @@ fn motion_runs_once_and_lands() {
     p.tap("next");
     p.tap("next");
     p.tap(if r.ok { "yes" } else { "no" });
+    if let Some((line, _)) = &r.bug { p.tap(&format!("hunt-{line}")) }
     // The chart waits until it's on screen.
     p.rt.wheel_xy(200.0, 400.0, 0.0, -900.0);
     p.wait(3.0);
@@ -739,4 +761,169 @@ fn less_motion_and_larger_text() {
         p.s().history();
         fits(&mut p, 402.0, "large text, history");
     }
+}
+
+/// Goes to the last round of a puzzle.
+fn last_round(p: &mut Phone) -> std::sync::Arc<Puzzle> {
+    p.tap("go");
+    let q = p.puzzle();
+    let r = q.reply().unwrap();
+    match &q.kind {
+        Kind::Case(_, h, _) => {
+            p.s().cost(q.cost.answer);
+            p.s().next_stage();
+            for i in &h.answer { p.s().hold(*i); }
+            p.s().try_hands();
+        }
+        Kind::Review(pr, _) => {
+            p.s().find(pr.answer);
+            p.s().next_stage();
+            p.s().cost(q.cost.answer);
+        }
+        Kind::Build(_) => unreachable!(),
+    }
+    p.s().next_stage();
+    for (i, x) in r.parts.iter().enumerate() { p.s().pick(i, x.answer); }
+    p.s().post();
+    p.s().next_stage();
+    p.settle();
+    q
+}
+
+#[test]
+fn a_bug_has_to_be_found() {
+    let review = REVIEW.replacen("\"ok\":true", "\"ok\":false,\"a\":2,\"now\":\"  ids = [1]\"", 1);
+    // Merge or block, the lines tapped as an offset from the bug, the round's score, what it says and what's shared.
+    type Way = (bool, &'static [u8], u32, &'static str, &'static str);
+    let ways: [Way; 6] = [
+        (false, &[0], 1, "✓ You caught it", "🛡️ Caught a sneaky bug"),
+        (false, &[1, 0], 1, "✓ You caught it", "🛡️ Caught a sneaky bug"),
+        (false, &[1, 2], 2, "✓ You blocked it, but the bug hid from you", "🛡️ Blocked a bug I couldn’t find"),
+        (true, &[0], 0, "× You found it, but it had already shipped", "🐛 Shipped a sneaky bug, then found it"),
+        (true, &[1, 0], 0, "× You found it, but it had already shipped", "🐛 Shipped a sneaky bug, then found it"),
+        (true, &[1, 2], 0, "× You shipped a bug", "🐛 Shipped a sneaky bug"),
+    ];
+    for text in [CASE, &review] {
+        for (merge, taps, points, said, shared) in ways {
+            let mut p = Phone::with(text);
+            let q = last_round(&mut p);
+            let (bug, fixed) = q.reply().unwrap().bug.as_ref().unwrap();
+            let n = q.reply().unwrap().code.len() as u8;
+            p.tap(if merge { "yes" } else { "no" });
+            if merge {
+                // The stamp stays for a second, and nothing can be tapped.
+                assert!(p.rt.state.motion.busy() && p.find("stamp").is_some() && p.find("alarm").is_none());
+                p.wait(1.2);
+            }
+            p.sees(if merge { "Not so fast" } else { "Good call" });
+            p.sees("There’s one sneaky bug in here");
+            p.sees("Tap the line it’s on. You have two tries.");
+            assert!(p.find("next").is_none() && !p.rt.state.cur.as_ref().unwrap().over());
+            for (i, by) in taps.iter().enumerate() {
+                p.tap(&format!("hunt-{}", (bug + by) % n));
+                if i + 1 < taps.len() { p.sees("That line is fine. One try left."); p.sees("Fine") }
+            }
+            p.sees(said);
+            p.sees(fixed.trim());
+            let c = p.rt.state.cur.clone().unwrap();
+            assert_eq!((c.solved()[3], c.score()), (points, crate::engine::review_score(1, 1, 1, points)), "{said}");
+            p.tap("next");
+            p.wait(1.5);
+            p.sees("How it went");
+            let text = p.rt.state.share_text().unwrap();
+            assert!(text.contains(&format!("\n{shared}\n")), "{text}");
+            assert_eq!((text.starts_with("🐛 LGTM #1 "), text.contains("“Shipped it, bug included”")), (merge, merge), "{text}");
+            p.sees(if merge { "Shipped a bug" } else if points == 1 { "Caught the bug" } else { "Blocked it, didn’t find the bug" });
+            assert_eq!(p.rt.state.motion.glow, !merge && c.score() >= 80, "no party for a bug");
+        }
+    }
+}
+
+#[test]
+fn the_hunt_goes_on_after_closing_the_app() {
+    let path = store("hunt");
+    let mut p = Phone::new(Prefs::at(&path));
+    let q = last_round(&mut p);
+    let bug = q.reply().unwrap().bug.as_ref().unwrap().0;
+    p.tap("yes");
+    // Closed while the stamp was still down.
+    drop(p);
+    let mut p = Phone::bare(Prefs::at(&path));
+    p.tap("go");
+    p.sees("Not so fast");
+    p.tap(&format!("hunt-{}", bug - 1));
+    drop(p);
+    let mut p = Phone::bare(Prefs::at(&path));
+    p.tap("go");
+    p.sees("That line is fine. One try left.");
+    p.tap(&format!("hunt-{bug}"));
+    p.sees("× You found it, but it had already shipped");
+    p.tap("next");
+    p.tap("done");
+    p.sees("Shipped it, bug included");
+    drop(p);
+    // Played before there was a hunt: the score stays, and there's nothing to find.
+    let old = std::fs::read_to_string(&path).unwrap().replace(&format!("\\\"hunt\\\":[{},{bug}]", bug - 1), "\\\"hunt\\\":null").replace("\\\"verdict\\\":true", "\\\"verdict\\\":false");
+    assert!(old.contains("hunt\\\":null"), "{old}");
+    std::fs::write(&path, old).unwrap();
+    let p = Phone::bare(Prefs::at(&path));
+    let c = p.rt.state.past(FIRST).unwrap();
+    assert!(!c.hunting() && c.over());
+    assert_eq!(c.solved()[3], 1);
+}
+
+#[test]
+fn pattern_cards_and_a_prompt_for_any_agent() {
+    let path = store("cards");
+    let mut p = Phone::new(Prefs::at(&path));
+    assert!(p.rt.state.deck().is_empty());
+    p.tap("read");
+    p.tap("deeper");
+    p.tap("next");
+    p.finish();
+    let topic = p.puzzle().topic.clone();
+    let text = p.rt.state.prompt_text().unwrap();
+    assert!(text.starts_with(&format!("I just practiced this pattern: {topic}. Keep one stretch of the list")) && text.ends_with(&p.puzzle().tip), "{text}");
+    p.tap("prompt");
+    p.sees("Before you change anything, ask me one question");
+    p.tap("copy-prompt");
+    p.sees("Copied");
+    assert_eq!(p.rt.state.copied, Some(true));
+    p.tap("agent-0");
+    p.tap("agent-1");
+    p.tap("card");
+    assert_eq!(p.rt.state.screen, Screen::Card);
+    p.sees("Its shape");
+    p.sees("Watch out for");
+    assert_eq!(p.rt.state.prompt_text().unwrap(), text);
+    p.tap("deeper");
+    p.tap("close");
+    p.sees("Pattern cards");
+    // The next day has the same pattern, so there's still one card.
+    DAY.set(FIRST + 2);
+    p.s().came_back();
+    p.download(published);
+    p.tap("go");
+    p.finish();
+    p.tap("done");
+    assert_eq!(p.rt.state.deck().iter().map(|x| x.day).collect::<Vec<_>>(), [FIRST + 2]);
+    p.tap(&format!("card-{}", FIRST + 2));
+    assert_eq!(p.rt.state.screen, Screen::Card);
+    drop(p);
+    assert_eq!(Phone::bare(Prefs::at(&path)).rt.state.deck().len(), 1);
+    assert_eq!(crate::ui::encoded("a b&c=d’é?\n(1)"), "a%20b%26c%3Dd%E2%80%99%C3%A9%3F%0A(1)");
+}
+
+#[test]
+fn only_safe_links_and_whole_cards_are_kept() {
+    let more = |url: &str| puzzle::read(&CASE.replace("https://usaco.guide/silver/two-pointers", url)).unwrap();
+    assert_eq!(more("https://example.com/a?b=c#d").more.as_ref().unwrap().url, "https://example.com/a?b=c#d");
+    for bad in ["http://example.com", "javascript:alert(1)", "https://", "https:///x", "https://a b", "HTTPS://example.com", "tel:123", ""] {
+        let p = more(bad);
+        assert!(p.more.is_none() && p.card.as_ref().unwrap().more.is_none(), "{bad}");
+    }
+    let p = puzzle::read(&CASE.replacen("\"trap\"", "\"trip\"", 1)).unwrap();
+    assert!(p.card.is_none());
+    // A bug has to be on a real line.
+    assert_eq!(puzzle::read(&CASE.replacen("\"now\"", "\"then\"", 1)), Err(Bad::Broken));
 }

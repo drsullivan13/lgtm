@@ -236,7 +236,7 @@ fn race(s: &Game, c: &Play, title: &str, k: &Look) -> El {
         .child(k.body(size)).child(lane(&r.slow, slow, k.disc)).child(lane(&r.fast, fast, k.hit));
     note(k).key("race").child(k.title(title, 20.0)).child(lanes)
         .child(k.words("Drag to change the size", 17.0, 600.0, 1.5).mt(10.0)).child(slider)
-        .child(row().child(k.link("Race again", Act::Race).key("again")))
+        .child(row().child(k.link("Race again", Act::Race, k.ink).key("again")))
 }
 
 fn steer(s: &Game, c: &Play, b: &Build, k: &Look) -> El {
@@ -388,37 +388,94 @@ fn comment(s: &Game, c: &Play, r: &Reply, k: &Look) -> El {
     screen(top(k, title, c), body, Some(dock(k, "Send to your agent", Act::Post, m.pick.iter().all(Option::is_some))))
 }
 
-/// How the last call turned out.
-pub fn judged(s: &Game) -> &'static str {
-    let Some((c, r)) = s.cur.as_ref().and_then(|c| Some((c, c.p.reply()?))) else { return "" };
-    match (c.won(), r.ok) {
+pub const SNEAKY: &str = "There’s one sneaky bug in here";
+/// What to do about the bug, before and after the first try.
+pub fn hint(tried: bool) -> &'static str { if tried { "That line is fine. One try left." } else { "Tap the line it’s on. You have two tries." } }
+
+/// How the last round turned out.
+pub fn judged(c: &Play) -> &'static str {
+    let ok = c.p.reply().is_some_and(|r| r.ok);
+    match (c.won(), ok) {
         (true, true) => "Good call. Ship it",
-        (true, false) => "Good thing you looked twice",
-        (false, true) => "This one was ready",
-        (false, false) => "That just went to production",
+        (true, false) if c.found() || c.m.hunt.as_ref().is_none_or(Vec::is_empty) => "You caught it",
+        (true, false) => "You blocked it, but the bug hid from you",
+        (false, true) => "This one was ready to ship",
+        (false, false) if c.found() => "You found it, but it had already shipped",
+        (false, false) => "You shipped a bug",
     }
 }
 
-/// Review and case, round 4: the agent sends code. One tap decides.
+/// A word stamped on the code, a little crooked.
+fn stamp(k: &Look, word: &'static str, good: bool, now: bool) -> El {
+    let (fill, ink) = if good { (k.hit, k.white) } else { (k.disc, k.on_sun) };
+    row().justify_end().px(4.0).pb(6.0).pt(6.0).child(play(row().key("stamp").transition(Transition::none()), SLAM, now).child(
+        el().px(16.0).py(4.0).radius(12.0).fill(fill).rotate(-0.157).child(text(word).font(TextStyle::new(38.0, 900.0).lh(42.0)).color(ink))))
+}
+
+/// The agent's code with the bug crossed out and the corrected line under it.
+fn patched(k: &Look, r: &Reply) -> El {
+    let Some((bug, fixed)) = &r.bug else { return code(k, &r.code, None) };
+    let line = |x: El, fill: Option<Color>| {
+        let e = row().px(6.0).py(1.5).radius(6.0).child(x.shrink());
+        if let Some(fill) = fill { e.fill(fill) } else { e }
+    };
+    col().fill(k.boxed).radius(16.0).padding(12.0).children(r.code.iter().enumerate().flat_map(|(i, x)| {
+        if i != usize::from(*bug) { return vec![line(code_line(k, x), None)] }
+        vec![
+            line(code_line(k, x).strike(0, x.trim_start().len(), None), Some(k.minus)).label(format!("The bug: {}", x.trim())).role("image"),
+            line(code_line(k, fixed), Some(k.plus)).label(format!("Fixed: {}", fixed.trim())).role("image").mt(3.0),
+        ]
+    }))
+}
+
+/// Review and case, round 4: the agent sends code. One tap decides. If there was a bug, the next job is to find it.
 fn verdict(s: &Game, c: &Play, r: &Reply, k: &Look) -> El {
     let now = s.just == Some(Just::Judged);
-    let stamp = c.m.verdict.map(|merge| {
-        let (word, fill, ink) = if merge { (APP_NAME, k.hit, k.white) } else { ("Not yet", k.disc, k.on_sun) };
-        row().justify_end().px(4.0).pb(6.0).pt(6.0).child(play(row().key("stamp").transition(Transition::none()), SLAM, now).child(
-            el().px(16.0).py(4.0).radius(12.0).fill(fill).rotate(-0.157).child(text(word).font(TextStyle::new(38.0, 900.0).lh(42.0)).color(ink))))
-    });
-    let shown = play(code(k, &r.code, None).children(stamp), SHAKE, now && !c.won());
-    let body = page(k).child(said(k, "Your agent replied").child(k.body(&r.say))).child(shown);
-    if !c.over() {
-        let body = body.child(k.ask("Is it ready to merge?")).child(k.soft("You get one shot. Agents can fix one thing and break another."));
+    let reply = || said(k, "Your agent replied").key("reply").child(k.body(&r.say));
+    let stamping = s.motion.stamping();
+    if c.m.verdict.is_none() || stamping {
+        let shown = code(k, &r.code, None).children(stamping.then(|| stamp(k, APP_NAME, true, true)));
+        let body = page(k).child(reply()).child(shown.key("code"))
+            .child(k.ask("Is it ready to merge?").key("ask")).child(k.soft("You get one shot. Agents can fix one thing and break another.").key("rule"));
         let buttons = row().gap(10.0)
             .child(k.outline("Not yet", Act::Judge(false), k.ink).key("no").grow(1.0).flex_basis(0.0))
             .child(k.button(format!("👍 {APP_NAME}"), Act::Judge(true), k.hit, k.white).label(format!("{APP_NAME}, merge it")).key("yes").grow(1.0).flex_basis(0.0));
         return screen(top(k, "Merge it?", c), body, Some(dock_with(k, buttons)));
     }
-    let body = body.child(why(k, judged(s), &r.verdict, now));
+    if !c.over() { return hunt(s, c, r, k) }
+    let won = c.won();
+    let word = match (r.ok, won) { (true, true) => APP_NAME, (true, false) => "Too careful", (false, true) => "Bug caught", (false, false) => "Bug shipped" };
+    let shown = play(patched(k, r).child(stamp(k, word, won, now)), SHAKE, now && !won);
+    let head = format!("{} {}", if won { "✓" } else { "×" }, judged(c));
+    let body = page(k).child(reply()).child(shown.key("code"))
+        .child(why(k, head, &r.verdict, now).border(3.0, if won { k.hit } else { k.disc }));
     let body = if let Kind::Case(x, ..) = &c.p.kind { body.child(recovery(s, x, r.ok, k)) } else { body };
     screen(top(k, "Merge it?", c), body, Some(dock(k, "See your score", Act::Stage, true)))
+}
+
+fn hunt(s: &Game, c: &Play, r: &Reply, k: &Look) -> El {
+    let blocked = c.m.verdict == Some(false);
+    let now = s.just == Some(Just::Judged);
+    let tapped = c.m.hunt.as_deref().unwrap_or_default();
+    let (fill, ink) = if blocked { (k.hit, k.white) } else { (k.disc, k.on_sun) };
+    let words = format!("{} {}", if blocked { "You were right to block it." } else { "It just went to production." }, hint(!tapped.is_empty()));
+    let alarm = col().key("alarm").transition(Transition::none()).fill(fill).radius(16.0).padding(16.0)
+        .child(k.bold(if blocked { "Good call" } else { "Not so fast" }).color(ink))
+        .child(k.words(SNEAKY, 26.0, 800.0, 1.1).role("heading").color(ink).mt(2.0).mb(6.0))
+        .child(k.body(words).color(ink));
+    let lines = r.code.iter().enumerate().map(|(i, x)| {
+        let n = i as u8;
+        if x.trim().is_empty() { return el().h(10.0) }
+        let cold = tapped.contains(&n);
+        let e = press(row(), Act::Hunt(n)).label(format!("Line {}: {}{}", i + 1, x.trim(), if cold { ", this line is fine" } else { "" })).disabled(cold)
+            .items_center().gap(8.0).min_h(44.0).pl(4.0).pr(8.0).py(4.0).radius(9.0).fill(if cold { k.line } else { k.key })
+            .child(k.mono((i + 1).to_string(), 13.0).align(Align::End).color(k.soft).w(20.0 * k.zoom))
+            .child(code_line(k, x).grow(1.0).min_w(0.0))
+            .children(cold.then(|| k.words("Fine", 14.0, 700.0, 1.2)));
+        play(e, SHAKE, wrong(s, n)).key(format!("hunt-{i}"))
+    });
+    let code = play(col().fill(k.boxed).radius(16.0).padding(6.0).gap(2.0), SHAKE, now && !blocked).children(lines);
+    screen(top(k, "Merge it?", c), page(k).child(play(alarm, if blocked { POP } else { SLAM }, now)).child(code.key("lines")).pb(24.0 + k.safe[2]), None)
 }
 
 /// The payoff: the same chart as in round 1, after the fix.

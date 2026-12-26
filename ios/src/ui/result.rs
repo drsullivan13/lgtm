@@ -3,7 +3,7 @@
 use super::rounds::finished;
 use super::*;
 use crate::dates::{self, no};
-use crate::game::{Play, verdict};
+use crate::game::Play;
 use crate::puzzle::{Kind, Reply};
 use rune::{LoopSpec, Span};
 
@@ -17,23 +17,27 @@ pub fn result(s: &Game, c: &Play, k: &Look) -> El {
         .children(s.motion.glow.then(|| rays(k)))
         .child(sun(k, lit(total), (k.vw * 0.56).min(230.0), k.turn != 0).mt(18.0).key("sun"))
         .child(text(s.motion.count(total).to_string()).font(TextStyle::new(big, 900.0).lh(big * 0.95)).color(k.on_sun).label(format!("{total} out of 100")).key("score"))
-        .child(k.title(verdict(total), (k.vw * 0.07).clamp(26.0, 36.0)).color(k.on_sun).align(Align::Center).key("verdict"))
+        .child(k.title(c.verdict(), (k.vw * 0.07).clamp(26.0, 36.0)).color(k.on_sun).align(Align::Center).key("verdict"))
         .child(k.body(format!("{}{after}", p.title)).color(k.on_sun).align(Align::Center).mt(6.0).key("played"));
     let share = col().fill(k.boxed).corners([22.0, 22.0, 22.0, 6.0]).padding(18.0).gap(16.0)
         .child(k.words(s.share_text().unwrap_or_default(), 18.0, 400.0, 1.45).key("bubble"))
         .child(row().gap(10.0)
-            .child(k.button("Share", Act::Share, k.ink, k.bg).key("share").grow(1.0).flex_basis(0.0))
-            .child(k.outline(if s.copied { "Copied. Go paste it" } else { "Copy" }, Act::Copy, k.ink).key("copy").grow(1.0).flex_basis(0.0)))
-        .children(s.shared.map(|t| k.soft(t).align(Align::Center)));
-    let answers_label = "See the answers";
-    let arrow = if s.answers { [[2.0, 5.0], [7.0, 10.0], [12.0, 5.0]] } else { [[5.0, 2.0], [10.0, 7.0], [5.0, 12.0]] };
-    let details = col().fill(k.boxed).radius(16.0).padding(8.0).child(
-        press(row(), Act::Answers).key("answers").label(answers_label).expanded(s.answers).min_h(48.0).px(8.0).gap(10.0).items_center()
-            .child(el().size(14.0, 14.0).a11y_hidden().shape(Shape::new().stroke(arrow, 2.5, k.ink)))
-            .child(k.words(answers_label, 18.0, 700.0, 1.4))
-    ).children(s.answers.then(|| answers(c, k).px(8.0).pb(8.0)));
+            .child(k.button("Share", Act::Share(false), k.ink, k.bg).key("share").grow(1.0).flex_basis(0.0))
+            .child(k.outline(if s.copied == Some(false) { "Copied. Go paste it" } else { "Copy" }, Act::Copy(false), k.ink).key("copy").grow(1.0).flex_basis(0.0)))
+        .children(s.shared.filter(|x| !x.0).map(|x| k.soft(x.1).align(Align::Center)));
+    let went = note(k).gap(8.0).child(k.title("How it went", 20.0)).children(c.went().into_iter().map(|(name, ok, words)| {
+        let (sign, fill, ink) = if ok { ("✓", k.hit, k.white) } else { ("×", k.disc, k.on_sun) };
+        row().items_center().gap(10.0).role("image").label(format!("{name}: {words}"))
+            .child(el().size(24.0, 24.0).radius(7.0).center().fill(fill).child(text(sign).font(TextStyle::new(15.0, 800.0)).color(ink)))
+            .child(k.bold(name).max_w(k.width * 0.45))
+            .child(k.words(words, 17.0, if ok { 400.0 } else { 700.0 }, 1.5).align(Align::End).grow(1.0).min_w(0.0))
+    }));
+    let card = s.deck().into_iter().find(|x| !c.practice && x.p.topic == p.topic)
+        .map(|x| k.outline(&format!("See your {} card", p.topic.to_lowercase()), Act::Card(x.day), k.ink).key("card"));
+    let details = col().fill(k.boxed).radius(16.0).padding(8.0)
+        .child(opener(k, "See the answers", s.answers, Act::Answers, k.ink).key("answers").px(8.0)).children(s.answers.then(|| answers(c, k).px(8.0).pb(8.0)));
     let left = dates::minutes_left();
-    let body = page(k).child(share).child(tip(k, "Take this to your agent", &p.tip)).child(details)
+    let body = page(k).child(share).child(went).child(to_agent(s, k, &p.tip)).children(card).child(details)
         .children(today.then(|| k.soft(format!("Puzzle {} arrives in {} h {} min.", no(day) + 1, left / 60, left % 60))))
         .child(k.outline("Done", Act::Done, k.ink).key("done"))
         .pb(24.0 + k.safe[2]);
