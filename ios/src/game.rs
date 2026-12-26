@@ -1,315 +1,626 @@
 //! What is being played and what is saved. The rules themselves are in the Blood engine.
 
+use crate::dates::{self, no};
 use crate::engine;
-use crate::lessons::{self, Lesson};
-use rune::LocalTime;
+use crate::lessons;
+use crate::motion::Motion;
+use crate::net::SITE;
+use crate::puzzle::{Bad, Hands, Kind, Puzzle, Symptom};
+use crate::shelf::{Answer, Shelf};
+use rune::Tx;
 use rune::prefs::Prefs;
 use rune::rune_json::{Value, parse_owned};
-use std::cell::RefCell;
-use std::collections::HashMap;
+use std::cell::Cell;
+use std::sync::Arc;
+use std::time::Duration;
 
-/// The name may still change. The one on the home screen of the phone is set in `run-sim.sh`.
 pub const APP_NAME: &str = "LGTM";
-pub const TRIES: usize = 5;
 const ANSWER: [u8; 5] = [0, 1, 2, 3, 4];
 const SAVE: &str = "progress";
+/// How many mornings are downloaded early, so they also work without a connection.
+const AHEAD: u32 = 3;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Screen {
     Home,
+    History,
     Lesson,
     Play,
     Result,
 }
 
-#[derive(Clone, PartialEq, Debug)]
-pub struct Play {
-    pub id: usize,
+/// How getting today's puzzle went.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Got {
+    Loading,
+    Ready,
+    Offline,
+    /// The puzzle needs a newer app.
+    Update,
+}
+
+/// The moves in one puzzle. Which lists are used depends on the kind of puzzle.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct Moves {
+    /// The library lesson, for practice and for days before the shared puzzles.
+    pub id: Option<usize>,
     pub day: u32,
-    pub practice: bool,
-    /// 0 is build, 1 is cost, 2 is agent.
-    pub stage: u8,
+    pub stage: usize,
+    pub cost: Vec<u8>,
+    // Build.
     pub slots: [Option<u8>; 5],
     pub next: Option<usize>,
     pub tries: Vec<[u8; 5]>,
-    pub cost: Vec<u8>,
     pub steer: Vec<u8>,
     pub bank: Vec<u8>,
     pub opts: Vec<u8>,
+    // Review.
+    pub find: Vec<u8>,
+    // Case.
+    pub hands: Vec<Vec<u8>>,
+    pub held: Vec<u8>,
+    // Review and case.
+    pub sends: Vec<[u8; 3]>,
+    pub pick: [Option<u8>; 3],
+    pub verdict: Option<bool>,
+}
+
+/// Moves together with the puzzle they were made in.
+#[derive(Clone, Debug)]
+pub struct Play {
+    pub m: Moves,
+    pub p: Arc<Puzzle>,
+    pub practice: bool,
+    /// A practice run that has been scored.
+    pub done: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Choice {
+    Open,
+    Right,
+    Wrong,
+    /// Another choice was right.
+    Late,
 }
 
 pub struct Entry {
+    pub day: u32,
     pub score: u8,
-    pub play: Play,
+    pub title: String,
+    /// Missing if the save was damaged. The score still counts.
+    pub moves: Option<Moves>,
+}
+
+/// Something that just happened, for the screen to react to once.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Just {
+    Right(u8),
+    Wrong(u8),
+    /// Three answers in one go.
+    Sent,
+    Solved,
+    Judged,
 }
 
 pub struct Game {
     /// One entry per day played, oldest first.
     pub log: Vec<Entry>,
     /// Today's puzzle in progress.
-    pub daily: Option<Play>,
-    /// The puzzle on screen: the daily one, or a practice run, which isn't saved.
+    pub daily: Option<Moves>,
+    /// The lesson and score of each run through the library, oldest first.
+    pub runs: Vec<(usize, u8)>,
+    /// The puzzle on screen: today's, a past one, or a practice run, which isn't saved.
     pub cur: Option<Play>,
+    pub got: Got,
     pub screen: Screen,
+    /// Goes up with every new screen, so each one opens at the top.
+    pub visit: u32,
+    /// How the screen arrives: 1 forward, -1 back, 0 without moving.
+    pub turn: i8,
     pub frame: usize,
     /// Which race size is picked.
     pub size: usize,
-    /// Set after a check, so the new marks can pop in.
-    pub just: bool,
+    /// The month in the calendar, counted from year 0.
+    pub month: u32,
+    pub just: Option<Just>,
     pub shared: Option<&'static str>,
-    pub clock: fn() -> u32,
+    pub copied: bool,
+    pub answers: bool,
+    pub from_history: bool,
+    pub motion: Motion,
+    /// The phone asks for less motion. The view keeps this up to date.
+    pub calm: Cell<bool>,
+    clock: fn() -> u32,
+    fetch: Box<dyn Fn(u32)>,
+    opened: bool,
+    minutes: i64,
     shown_day: u32,
     prefs: Prefs,
-    races: RefCell<HashMap<(u32, u32), (u64, u64)>>,
-}
-
-/// Days since 1970 on the user's own calendar.
-pub fn local_day() -> u32 {
-    let now = rune::time::system_now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
-    let offset = i64::from(LocalTime::at(now * 1000).offset);
-    u32::try_from((now + offset).div_euclid(86_400)).unwrap_or(0)
+    shelf: Shelf,
 }
 
 /// The try a round was solved on, or 0.
-fn solved_on(picks: &[u8], answer: u8) -> u32 {
-    picks.iter().position(|p| *p == answer).map_or(0, |i| i as u32 + 1)
+fn solved_on<T: PartialEq>(picks: &[T], answer: &T) -> u32 {
+    picks.iter().position(|p| p == answer).map_or(0, |i| i as u32 + 1)
 }
 
 impl Play {
-    pub fn lesson(&self) -> &'static Lesson {
-        &lessons::all().lessons[self.id]
+    fn new(m: Moves, p: Arc<Puzzle>, practice: bool) -> Option<Play> {
+        fits(&m, &p).then_some(Play { m, p, practice, done: false })
     }
-    pub fn build_try(&self) -> u32 {
-        self.tries.iter().position(|t| *t == ANSWER).map_or(0, |i| i as u32 + 1)
+    /// For each round, the try it was solved on, or 0.
+    pub fn solved(&self) -> Vec<u32> {
+        let (m, p) = (&self.m, &self.p);
+        let cost = solved_on(&m.cost, &p.cost.answer);
+        let last = |r: &crate::puzzle::Reply| [solved_on(&m.sends, &r.parts.each_ref().map(|x| x.answer)), u32::from(m.verdict == Some(r.ok))];
+        match &p.kind {
+            Kind::Build(b) => vec![solved_on(&m.tries, &ANSWER), cost, solved_on(&m.steer, &b.steer.answer)],
+            Kind::Review(pr, r) => { let [a, b] = last(r); vec![solved_on(&m.find, &pr.answer), cost, a, b] }
+            Kind::Case(_, h, r) => { let [a, b] = last(r); vec![cost, solved_on(&m.hands, &h.answer), a, b] }
+        }
     }
-    pub fn cost_try(&self) -> u32 {
-        solved_on(&self.cost, self.lesson().cost.answer)
+    /// For each round, the tries used and the tries there are.
+    fn used(&self) -> Vec<(usize, usize)> {
+        let m = &self.m;
+        let judged = usize::from(m.verdict.is_some());
+        match self.p.kind {
+            Kind::Build(_) => vec![(m.tries.len(), 5), (m.cost.len(), 2), (m.steer.len(), 2)],
+            Kind::Review(..) => vec![(m.find.len(), 4), (m.cost.len(), 2), (m.sends.len(), 3), (judged, 1)],
+            Kind::Case(..) => vec![(m.cost.len(), 2), (m.hands.len(), 3), (m.sends.len(), 3), (judged, 1)],
+        }
     }
-    pub fn steer_try(&self) -> u32 {
-        solved_on(&self.steer, self.lesson().steer.question.answer)
+    pub fn round_over(&self, round: usize) -> bool {
+        let (used, most) = self.used()[round];
+        used >= most || self.solved()[round] > 0
     }
-    pub fn build_over(&self) -> bool {
-        self.build_try() > 0 || self.tries.len() == TRIES
+    pub fn over(&self) -> bool { self.round_over(self.m.stage) }
+    pub fn won(&self) -> bool { self.solved()[self.m.stage] > 0 }
+    /// What the comments sent so far say about one choice.
+    pub fn choice(&self, part: usize, option: u8) -> Choice {
+        let Some(answer) = self.p.reply().and_then(|r| r.parts.get(part)).map(|x| x.answer) else { return Choice::Wrong };
+        let sent = |x: u8| self.m.sends.iter().any(|s| s[part] == x);
+        if sent(answer) { return if option == answer { Choice::Right } else { Choice::Late } }
+        if sent(option) { Choice::Wrong } else { Choice::Open }
     }
-    pub fn cost_over(&self) -> bool {
-        self.cost_try() > 0 || self.cost.len() == 2
-    }
-    pub fn steer_over(&self) -> bool {
-        self.steer_try() > 0 || self.steer.len() == 2
-    }
-    pub fn over(&self) -> bool {
-        self.build_over() && self.cost_over() && self.steer_over()
-    }
-    pub fn marks(&self) -> Vec<Vec<u8>> {
-        self.tries.iter().map(|t| engine::mark(t, &ANSWER)).collect()
-    }
+    /// Tries left in this round.
+    pub fn left(&self) -> usize { let (used, most) = self.used()[self.m.stage]; most.saturating_sub(used) }
     pub fn score(&self) -> u32 {
-        engine::score(self.build_try(), self.cost_try(), self.steer_try())
+        let s = self.solved();
+        match self.p.kind {
+            Kind::Build(_) => engine::score(s[0], s[1], s[2]),
+            Kind::Review(..) => engine::review_score(s[0], s[1], s[2], s[3]),
+            Kind::Case(..) => engine::review_score(s[1], s[0], s[2], s[3]),
+        }
     }
+}
+
+impl Moves {
+    pub fn started(&self) -> bool {
+        self.stage > 0 || !self.cost.is_empty() || !self.tries.is_empty() || !self.find.is_empty() || !self.held.is_empty()
+            || !self.hands.is_empty() || self.slots.iter().any(Option::is_some)
+    }
+    pub fn marks(&self) -> Vec<Vec<u8>> { self.tries.iter().map(|t| engine::mark(t, &ANSWER)).collect() }
     /// A slot stays filled once a try got it right.
-    pub fn locked(&self, slot: usize) -> bool {
-        self.tries.iter().any(|t| t[slot] as usize == slot)
-    }
-    fn next_slot(&self) -> Option<usize> {
-        (0..5).find(|i| self.slots[*i].is_none() && !self.locked(*i))
-    }
-    pub fn ready(&self) -> bool {
-        self.next_slot().is_none()
+    pub fn locked(&self, slot: usize) -> bool { self.tries.iter().any(|t| usize::from(t[slot]) == slot) }
+    fn next_slot(&self) -> Option<usize> { (0..5).find(|i| self.slots[*i].is_none() && !self.locked(*i)) }
+    pub fn ready(&self) -> bool { self.next_slot().is_none() }
+}
+
+/// Whether these moves could have been made in this puzzle.
+fn fits(m: &Moves, p: &Puzzle) -> bool {
+    let reply = |r: &crate::puzzle::Reply| {
+        m.sends.len() <= 3
+            && m.sends.iter().flat_map(|s| s.iter().zip(&r.parts)).all(|(x, part)| usize::from(*x) < part.options.len())
+            && m.pick.iter().zip(&r.parts).all(|(x, part)| x.is_none_or(|x| usize::from(x) < part.options.len()))
+    };
+    let thing = |h: &Hands, i: &u8| usize::from(*i) < h.things.len();
+    m.stage < p.rounds() && m.cost.len() <= 2 && m.cost.iter().all(|x| *x < 4) && match &p.kind {
+        Kind::Build(b) => m.bank.len() == 8 && m.opts.len() == 4 && m.tries.len() <= 5 && m.tries.iter().flatten().chain(m.slots.iter().flatten()).all(|x| *x < 8)
+            && m.steer.len() <= 2 && m.steer.iter().all(|x| usize::from(*x) < b.steer.options.len()),
+        Kind::Review(pr, r) => reply(r) && m.find.len() <= 4 && m.find.iter().all(|x| usize::from(*x) < pr.code.len()),
+        Kind::Case(_, h, r) => reply(r) && m.hands.len() <= 3 && m.hands.iter().flatten().chain(&m.held).all(|x| thing(h, x)),
     }
 }
 
 impl Game {
-    pub fn new(prefs: Prefs, clock: fn() -> u32) -> Game {
+    /// `fetch` starts getting the puzzle for a day. What it finds goes to `arrived`.
+    pub fn new(prefs: Prefs, clock: fn() -> u32, fetch: Box<dyn Fn(u32)>) -> Game {
         let saved = prefs.get::<String>(SAVE).and_then(|s| parse_owned(&s).ok());
-        let (log, daily) = saved.map(|v| read_save(&v)).unwrap_or_default();
+        let (log, daily, runs) = saved.map(|v| read_save(&v)).unwrap_or_default();
+        let today = clock();
+        let dir = prefs.path().and_then(|p| Some(p.parent()?.join("daily")));
+        let played = log.iter().filter(|e: &&Entry| e.moves.as_ref().is_some_and(|m| m.id.is_none())).map(|e| e.day);
+        let shelf = Shelf::open(dir, played.chain(daily.as_ref().map(|m| m.day)).chain(today..=today + AHEAD).collect::<std::collections::BTreeSet<_>>());
         Game {
-            log, daily, cur: None, screen: Screen::Home, frame: 0, size: 3, just: false, shared: None,
-            clock, shown_day: clock(), prefs, races: RefCell::default(),
+            log, daily, runs, cur: None, got: if shelf.get(today).is_some() { Got::Ready } else { Got::Loading },
+            screen: Screen::Home, visit: 0, turn: 0, frame: 0, size: 0, month: 0, just: None, shared: None, copied: false,
+            answers: false, from_history: false, motion: Motion::default(), calm: Cell::new(false),
+            clock, fetch, opened: false, minutes: -1, shown_day: today, prefs, shelf,
         }
     }
 
     pub fn today(&self) -> u32 { (self.clock)() }
     pub fn saved_ok(&self) -> bool { self.prefs.last_save_ok() && self.prefs.is_persistent() }
-    pub fn played_today(&self) -> Option<&Entry> {
-        let today = self.today();
-        self.log.iter().find(|e| e.play.day == today)
-    }
-    pub fn next_id(&self) -> usize {
-        let history: Vec<_> = self.log.iter().map(|e| [e.play.id as u8, e.score]).collect();
-        engine::pick(&history, lessons::all().lessons.len() as u32) as usize
-    }
-    pub fn streak(&self) -> u32 {
-        let mut days: Vec<_> = self.log.iter().map(|e| e.play.day).collect();
-        days.sort();
-        days.dedup();
-        engine::streak(&days, self.today())
-    }
-    pub fn best(&self, id: usize) -> Option<u8> {
-        self.log.iter().filter(|e| e.play.id == id).map(|e| e.score).max()
-    }
-    /// Work done by the slow way and the fast way. Each pair is worked out once.
-    pub fn race(&self, lesson: usize, n: u32) -> (u64, u64) {
-        let id = lesson as u32;
-        *self.races.borrow_mut().entry((id, n)).or_insert_with(|| (engine::race(id, n, false), engine::race(id, n, true)))
+    pub fn entry(&self, day: u32) -> Option<&Entry> { self.log.iter().find(|e| e.day == day) }
+    pub fn puzzle(&self, day: u32) -> Option<&Arc<Puzzle>> { self.shelf.get(day) }
+    /// A past day with its puzzle, unless either is gone.
+    pub fn past(&self, day: u32) -> Option<Play> {
+        let m = self.entry(day)?.moves.clone()?;
+        let p = match m.id { Some(id) => &lessons::all().lessons.get(id)?.puzzle, None => self.shelf.get(day)? };
+        Play::new(m, p.clone(), false)
     }
 
-    fn save(&mut self) {
-        let list = self.log.iter().map(|e| {
-            let mut v = write_play(&e.play);
-            v.extend_object([("score".to_owned(), Value::from(e.score))]);
-            v
+    // Getting puzzles.
+
+    /// Runs now and then while the app is open: starts the first download, then keeps the time left and the day right.
+    pub fn minute(&mut self, tx: &mut Tx) -> bool {
+        if !std::mem::replace(&mut self.opened, true) { self.open() }
+        let left = dates::minutes_left();
+        if left == self.minutes { return false }
+        self.minutes = left;
+        tx.wake_after(Duration::from_secs(20));
+        if self.today() != self.shown_day { self.came_back() }
+        true
+    }
+    /// Someone has started or finished this day's puzzle, so it must not change.
+    fn begun(&self, day: u32) -> bool {
+        self.shelf.get(day).is_some() && (self.entry(day).is_some() || self.daily.as_ref().is_some_and(|m| m.day == day && m.started()))
+    }
+    /// Gets today's puzzle, then the next few mornings.
+    pub fn open(&mut self) {
+        let day = self.today();
+        self.shown_day = day;
+        self.got = if self.shelf.get(day).is_some() { Got::Ready } else { Got::Loading };
+        self.want(day);
+    }
+    fn want(&mut self, day: u32) {
+        // Today's puzzle can't change any more, so go on to the mornings after it.
+        if self.begun(day) { self.next_morning(day) } else { (self.fetch)(day) }
+    }
+    fn next_morning(&mut self, after: u32) {
+        if after < self.today() + AHEAD { self.want(after + 1) }
+    }
+    /// A download has finished, one way or another.
+    pub fn arrived(&mut self, day: u32, answer: Answer) {
+        let today = day == self.today();
+        // They started while it was loading.
+        let playing = self.screen != Screen::Home && self.cur.as_ref().is_some_and(|c| !c.practice && c.m.id.is_none() && c.m.day == day);
+        let before = self.shelf.get(day).cloned();
+        let had = if before.is_some() { Got::Ready } else { Got::Offline };
+        let got = if self.begun(day) || playing { had } else {
+            match answer {
+                Answer::File(text) => match self.shelf.put(day, &text) {
+                    Ok(()) => Got::Ready,
+                    Err(Bad::New) => Got::Update,
+                    Err(Bad::Broken) => had,
+                },
+                Answer::Missing if today => { self.shelf.put_spare(day); Got::Ready }
+                Answer::Missing => Got::Offline,
+                Answer::Failed => had,
+            }
+        };
+        if today {
+            self.got = got;
+            // The puzzle was corrected after someone looked at it, so deal it again.
+            if self.shelf.get(day).map(Arc::as_ptr) != before.as_ref().map(Arc::as_ptr) {
+                self.daily = self.daily.take().filter(|m| m.day != day || m.started());
+            }
+        }
+        if got == Got::Ready { self.next_morning(day) }
+    }
+    /// The app can stay open overnight, so look for a new day when it comes back.
+    pub fn came_back(&mut self) {
+        let new = self.today() != self.shown_day;
+        if new && matches!(self.screen, Screen::Home | Screen::Result | Screen::History) { self.show(Screen::Home, 0) }
+        if new || self.got == Got::Offline { self.open() }
+    }
+
+    // Scores.
+
+    pub fn next_id(&self) -> usize {
+        let from = self.runs.len().saturating_sub(100);
+        let history: Vec<_> = self.runs[from..].iter().map(|(id, score)| [*id as u8, *score]).collect();
+        engine::pick(&history, lessons::all().lessons.len() as u32) as usize
+    }
+    fn days(&self) -> Vec<u32> {
+        let mut days: Vec<_> = self.log.iter().map(|e| e.day).collect();
+        days.sort_unstable();
+        days.dedup();
+        days
+    }
+    pub fn streak(&self) -> u32 { engine::streak(&self.days(), self.today()) }
+    pub fn best_streak(&self) -> u32 { engine::best_streak(&self.days()) }
+    pub fn best(&self, id: usize) -> Option<u8> { self.runs.iter().filter(|r| r.0 == id).map(|r| r.1).max() }
+    /// The habits from finished puzzles, latest first.
+    pub fn habits(&self) -> Vec<String> {
+        let all = &lessons::all().lessons;
+        let played = self.log.iter().rev().filter_map(|e| match e.moves.as_ref()?.id {
+            Some(id) => all.get(id).map(|l| &l.puzzle),
+            None => self.shelf.get(e.day),
         });
-        let json = object([
-            ("log".into(), Value::Array(list.collect())),
-            ("daily".into(), self.daily.as_ref().map_or(Value::Null, write_play)),
-        ]);
+        let learned = all.iter().enumerate().filter(|(i, _)| self.best(*i).is_some()).map(|(_, l)| &l.puzzle);
+        let mut tips: Vec<String> = vec![];
+        for p in played.chain(learned) { if !tips.contains(&p.tip) { tips.push(p.tip.clone()) } }
+        tips.truncate(6);
+        tips
+    }
+
+    // Saving.
+
+    fn save(&mut self) {
+        let log = self.log.iter().map(|e| object([
+            ("day", Value::from(u64::from(e.day))), ("title", Value::from(e.title.as_str())), ("score", Value::from(e.score)),
+            ("play", e.moves.as_ref().map_or(Value::Null, write_moves)),
+        ])).collect();
+        let runs = self.runs.iter().map(|(id, score)| numbers(&[*id as u8, *score])).collect();
+        let json = object([("log", Value::Array(log)), ("daily", self.daily.as_ref().map_or(Value::Null, write_moves)), ("runs", Value::Array(runs))]);
         // A failed save shows on the home screen. The game goes on.
         let _ = self.prefs.set(SAVE, &json.to_string());
     }
-
-    /// Keeps the daily puzzle after a move. Practice stays in memory.
+    /// Keeps today's puzzle after a move. Practice stays in memory.
     fn keep(&mut self) {
         if let Some(cur) = self.cur.as_ref().filter(|c| !c.practice) {
-            self.daily = Some(cur.clone());
+            self.daily = Some(cur.m.clone());
             self.save();
         }
     }
 
-    fn begin(&mut self, id: usize, practice: bool) {
-        let day = self.today();
-        let going = if practice { &self.cur } else { &self.daily };
-        if let Some(c) = going.as_ref().filter(|c| c.id == id && c.practice == practice && c.day == day) {
-            self.cur = Some(c.clone());
-            return;
-        }
-        let seed = id as u32 * 101 + day;
-        self.size = 3;
-        self.cur = Some(Play {
-            id, day, practice, stage: 0, slots: [None; 5], next: Some(0), tries: vec![], cost: vec![], steer: vec![],
-            bank: engine::shuffle(seed, 8), opts: engine::shuffle(seed + 7, 4),
-        });
-        self.keep();
-    }
+    // Moving around.
 
-    fn show(&mut self, screen: Screen) {
+    fn show(&mut self, screen: Screen, turn: i8) {
         self.screen = screen;
-        self.just = false;
+        self.turn = turn;
+        self.visit += 1;
+        self.just = None;
         self.shared = None;
+        self.copied = false;
+        self.answers = false;
+        self.motion.stop();
+        self.size = self.cur.as_ref().map_or(0, |c| c.p.race.sizes.len() - 1);
+    }
+    pub fn home(&mut self) {
+        self.from_history = false;
+        self.show(Screen::Home, -1);
+    }
+    pub fn history(&mut self) {
+        let back = self.screen == Screen::Result && self.from_history;
+        if !back { self.month = dates::month_of(self.today()) }
+        self.from_history = false;
+        self.show(Screen::History, if back { -1 } else { 1 });
+    }
+    /// Whether the calendar can go back a month, and on a month.
+    pub fn months(&self) -> (bool, bool) {
+        (dates::month_start(self.month) > dates::FIRST, dates::month_start(self.month + 1) <= self.today())
+    }
+    pub fn turn_month(&mut self, by: i32) {
+        let (back, on) = self.months();
+        if if by < 0 { back } else { on } { self.month = self.month.saturating_add_signed(by) }
     }
 
-    pub fn home(&mut self) { self.show(Screen::Home) }
-    pub fn read_daily(&mut self) {
-        self.begin(self.next_id(), false);
-        self.frame = 0;
-        self.show(Screen::Lesson);
-    }
-    pub fn play_daily(&mut self) {
-        self.begin(self.next_id(), false);
-        self.show(Screen::Play);
-    }
-    pub fn practice(&mut self, id: usize) {
-        self.begin(id, true);
-        if self.cur.as_ref().is_some_and(Play::over) {
-            self.cur = None;
-            self.begin(id, true);
+    fn deal(day: u32, id: Option<usize>, p: &Puzzle) -> Moves {
+        let mut m = Moves { id, day, ..Moves::default() };
+        if matches!(p.kind, Kind::Build(_)) {
+            let seed = id.map_or_else(|| (no(day) as u32).wrapping_mul(101), |id| (id as u32 * 101).wrapping_add(day));
+            m.next = Some(0);
+            m.bank = engine::shuffle(seed, 8);
+            m.opts = engine::shuffle(seed.wrapping_add(7), 4);
         }
-        self.frame = 0;
-        self.show(Screen::Lesson);
+        m
     }
-    pub fn play(&mut self) { self.show(Screen::Play) }
-    pub fn todays_result(&mut self) {
-        if let Some(play) = self.played_today().map(|e| e.play.clone()) {
-            self.cur = Some(play);
-            self.show(Screen::Result);
-        }
-    }
-
-    pub fn clear_slot(&mut self, slot: usize) {
-        let Some(c) = &mut self.cur else { return };
-        c.slots[slot] = None;
-        c.next = Some(slot);
-        self.just = false;
-        self.keep();
-    }
-
-    pub fn place(&mut self, tile: u8) -> bool {
-        let Some(c) = &mut self.cur else { return false };
-        let Some(next) = c.next else { return false };
-        c.slots[next] = Some(tile);
-        c.next = c.next_slot();
-        self.just = false;
-        self.keep();
+    /// Puts today's puzzle on screen where it was left. Returns false if there is none to play.
+    fn begin_daily(&mut self) -> bool {
+        let day = self.today();
+        let Some(p) = self.shelf.get(day).cloned().filter(|_| self.entry(day).is_none()) else { return false };
+        let going = self.daily.clone().filter(|m| m.day == day && m.id.is_none()).and_then(|m| Play::new(m, p.clone(), false));
+        let fresh = going.is_none();
+        self.cur = going.or_else(|| Play::new(Self::deal(day, None, &p), p, false));
+        if fresh { self.keep() }
         true
     }
-
-    /// Marks the five lines. Returns the marks, or nothing if a slot is still empty.
-    pub fn check(&mut self) -> Option<Vec<u8>> {
-        let c = self.cur.as_mut().filter(|c| c.ready() && !c.build_over())?;
-        let guess = std::array::from_fn(|i| c.slots[i].unwrap_or(i as u8));
-        c.tries.push(guess);
-        c.slots = [None; 5];
-        c.next = c.next_slot();
-        self.just = true;
-        self.keep();
-        Some(engine::mark(&guess, &ANSWER))
+    pub fn read_daily(&mut self) {
+        if !self.begin_daily() { return }
+        self.frame = 0;
+        self.show(Screen::Lesson, 1);
+    }
+    pub fn play_daily(&mut self) {
+        if self.begin_daily() { self.show(Screen::Play, 1) }
+    }
+    pub fn practice(&mut self, id: usize) {
+        let Some(lesson) = lessons::all().lessons.get(id) else { return };
+        if !self.cur.as_ref().is_some_and(|c| c.practice && !c.done && c.m.id == Some(id)) {
+            let p = lesson.puzzle.clone();
+            self.cur = Play::new(Self::deal(self.today(), Some(id), &p), p, true);
+        }
+        self.frame = 0;
+        self.show(Screen::Lesson, 1);
+    }
+    pub fn play(&mut self) { self.show(Screen::Play, 1) }
+    pub fn result(&mut self, day: u32) {
+        let Some(play) = self.past(day) else { return };
+        self.from_history = self.screen == Screen::History;
+        self.cur = Some(play);
+        self.show(Screen::Result, 1);
     }
 
-    /// Returns whether the pick was right.
-    pub fn pick_cost(&mut self, option: u8) -> Option<bool> {
-        let c = self.cur.as_mut().filter(|c| !c.cost_over() && !c.cost.contains(&option))?;
-        c.cost.push(option);
-        let right = option == c.lesson().cost.answer;
+    // Moves. Each returns nothing if the move can't be made now.
+
+    pub fn clear_slot(&mut self, slot: usize) {
+        let Some(c) = self.cur.as_mut().filter(|c| c.m.stage == 0 && !c.over() && !c.m.locked(slot)) else { return };
+        c.m.slots[slot] = None;
+        c.m.next = Some(slot);
+        self.just = None;
         self.keep();
+    }
+    pub fn place(&mut self, tile: u8) -> Option<()> {
+        let m = &mut self.cur.as_mut().filter(|c| !c.over())?.m;
+        if m.slots.contains(&Some(tile)) || usize::from(tile) < 5 && m.locked(tile.into()) { return None }
+        m.slots[m.next?] = Some(tile);
+        m.next = m.next_slot();
+        self.just = None;
+        self.keep();
+        Some(())
+    }
+    /// Marks the five lines. Returns the lines, their marks and which slots were new.
+    pub fn check(&mut self) -> Option<([u8; 5], Vec<u8>, Vec<usize>)> {
+        let c = self.cur.as_mut().filter(|c| c.m.ready() && !c.over())?;
+        let fresh = (0..5).filter(|i| c.m.slots[*i].is_some()).collect();
+        let guess = std::array::from_fn(|i| c.m.slots[i].unwrap_or(i as u8));
+        c.m.tries.push(guess);
+        c.m.slots = [None; 5];
+        c.m.next = c.m.next_slot();
+        self.just = None;
+        self.keep();
+        Some((guess, engine::mark(&guess, &ANSWER), fresh))
+    }
+
+    fn answered(&mut self, pick: u8, right: bool) {
+        self.just = Some(if right { Just::Right(pick) } else { Just::Wrong(pick) });
+        self.keep();
+    }
+    /// Returns how close the line is, as `engine::near` does.
+    pub fn find(&mut self, line: u8) -> Option<u8> {
+        let c = self.cur.as_mut().filter(|c| !c.over() && !c.m.find.contains(&line))?;
+        let Kind::Review(pr, _) = &c.p.kind else { return None };
+        let heat = engine::near(line, pr.answer);
+        c.m.find.push(line);
+        self.answered(line, heat == 2);
+        Some(heat)
+    }
+    pub fn cost(&mut self, option: u8) -> Option<bool> {
+        let c = self.cur.as_mut().filter(|c| !c.over() && !c.m.cost.contains(&option))?;
+        let right = option == c.p.cost.answer;
+        c.m.cost.push(option);
+        self.answered(option, right);
         Some(right)
     }
-    pub fn pick_steer(&mut self, option: u8) -> Option<bool> {
-        let c = self.cur.as_mut().filter(|c| !c.steer_over() && !c.steer.contains(&option))?;
-        c.steer.push(option);
-        let right = option == c.lesson().steer.question.answer;
+    pub fn steer(&mut self, option: u8) -> Option<bool> {
+        let c = self.cur.as_mut().filter(|c| !c.over() && !c.m.steer.contains(&option))?;
+        let Kind::Build(b) = &c.p.kind else { return None };
+        let right = option == b.steer.answer;
+        c.m.steer.push(option);
+        self.answered(option, right);
+        Some(right)
+    }
+    /// Picks one thing up, or puts it back.
+    pub fn hold(&mut self, thing: u8) -> Option<()> {
+        let c = self.cur.as_mut().filter(|c| !c.over())?;
+        let Kind::Case(_, h, _) = &c.p.kind else { return None };
+        if h.open == Some(thing.into()) { return None }
+        let held = &mut c.m.held;
+        match held.binary_search(&thing) { Ok(i) => { held.remove(i); } Err(i) => held.insert(i, thing) }
+        self.just = None;
+        self.keep();
+        Some(())
+    }
+    pub fn try_hands(&mut self) -> Option<bool> {
+        let c = self.cur.as_mut().filter(|c| !c.over() && !c.m.held.is_empty())?;
+        let held = std::mem::take(&mut c.m.held);
+        c.m.hands.push(held);
+        let right = c.won();
+        self.answered(0, right);
+        Some(right)
+    }
+    pub fn pick(&mut self, part: usize, option: u8) -> Option<()> {
+        let c = self.cur.as_mut().filter(|c| !c.over())?;
+        if c.choice(part, option) != Choice::Open { return None }
+        *c.m.pick.get_mut(part)? = Some(option);
+        self.just = None;
+        self.keep();
+        Some(())
+    }
+    /// Sends the comment. Returns how many of the three parts are right.
+    /// Three choices and three tries, and a wrong choice is crossed out, so the third try always lands.
+    pub fn post(&mut self) -> Option<usize> {
+        let c = self.cur.as_mut().filter(|c| !c.over())?;
+        let [Some(x), Some(y), Some(z)] = c.m.pick else { return None };
+        let right = c.p.reply()?.parts.each_ref().map(|p| p.answer);
+        c.m.sends.push([x, y, z]);
+        c.m.pick = std::array::from_fn(|i| c.m.pick[i].filter(|x| *x == right[i]));
+        let hits = c.m.pick.iter().flatten().count();
+        if hits == 3 { self.keep(); self.show(Screen::Play, 1) } else { self.just = Some(Just::Sent); self.keep() }
+        Some(hits)
+    }
+    pub fn judge(&mut self, merge: bool) -> Option<bool> {
+        let c = self.cur.as_mut().filter(|c| !c.over())?;
+        c.m.verdict = Some(merge);
+        let right = c.p.reply()?.ok == merge;
+        self.just = Some(Just::Judged);
         self.keep();
         Some(right)
     }
 
     /// On to the next round, or to the score after the last one.
     pub fn next_stage(&mut self) {
-        let Some(c) = &mut self.cur else { return };
-        if c.stage < 2 {
-            c.stage += 1;
+        let Some(c) = self.cur.as_mut().filter(|c| c.over()) else { return };
+        if c.m.stage + 1 < c.p.rounds() {
+            c.m.stage += 1;
             self.keep();
-            return self.show(Screen::Play);
+            return self.show(Screen::Play, 1);
         }
-        let done = c.clone();
-        if !done.practice && !self.log.iter().any(|e| e.play.day == done.day) {
-            self.log.push(Entry { score: done.score() as u8, play: done });
-            self.save();
+        let score = c.score() as u8;
+        if c.practice {
+            if !std::mem::replace(&mut c.done, true) && let Some(id) = c.m.id { self.runs.push((id, score)) }
+        } else {
+            let c = c.clone();
+            if self.entry(c.m.day).is_none() {
+                self.log.push(Entry { day: c.m.day, score, title: c.p.title.clone(), moves: Some(c.m.clone()) });
+                self.log.sort_by_key(|e| e.day);
+            }
+            self.daily = self.daily.take().filter(|m| m.day != c.m.day);
         }
-        self.show(Screen::Result);
+        self.save();
+        self.from_history = false;
+        self.show(Screen::Result, 1);
     }
 
-    /// The app can stay open overnight, so look for a new day when it comes back.
-    pub fn came_back(&mut self) {
-        let today = self.today();
-        if today != self.shown_day {
-            self.shown_day = today;
-            if matches!(self.screen, Screen::Home | Screen::Result) { self.home() }
-        }
-    }
-
+    /// The text people paste to friends. It never gives away an answer.
     pub fn share_text(&self) -> Option<String> {
         let c = self.cur.as_ref()?;
-        let (l, score) = (c.lesson(), c.score());
-        let title = if score >= 60 { format!("👍 {APP_NAME} {}", l.title) } else { format!("👀 {APP_NAME}? {}", l.title) };
-        let rows: Vec<String> = c.marks().iter().map(|m| m.iter().map(|x| ["🪤", "🟨", "🟩"][*x as usize]).collect()).collect();
-        let cost = ["Sent the cloud bill to finance", "Priced it first try", "Priced it on the second guess"][c.cost_try() as usize];
-        let agent = ["Let the agent merge to main", "Caught the agent red-handed", "Caught the agent on a second look"][c.steer_try() as usize];
-        let (slow, fast) = self.race(c.id, *l.race.sizes.last()?);
-        let mut text = format!(
-            "{title}\n{score}/100 “{}”\n\n{}\n\n💸 {cost}\n🤖 {agent}\n⚡ {} {} down to {}",
-            verdict(score), rows.join("\n"), commas(slow), l.race.unit, commas(fast),
-        );
+        let (m, p, s, score) = (&c.m, &c.p, c.solved(), c.score());
+        let row = |marks: &mut dyn Iterator<Item = u8>| marks.map(|x| ["⬛", "🟨", "🟩"][usize::from(x)]).collect::<String>();
+        let hit = |picks: &[u8], answer: u8| row(&mut picks.iter().map(|x| if *x == answer { 2 } else { 0 }));
+        let mut out = vec![
+            format!("{} {}{} {}", if score >= 60 { "👍" } else { "👀" }, APP_NAME, if c.practice || m.day < dates::FIRST { String::new() } else { format!(" #{}", no(m.day)) }, p.title),
+            format!("{score}/100 “{}”", verdict(score)), String::new(),
+        ];
+        match &p.kind {
+            Kind::Build(_) => {
+                out.extend(m.marks().iter().map(|m| m.iter().map(|x| ["🪤", "🟨", "🟩"][usize::from(*x)]).collect()));
+                out.push(String::new());
+                out.push(format!("💸 {}", ["Sent the cloud bill to finance", "Priced it first try", "Priced it on the second guess"][s[1] as usize]));
+                out.push(format!("🤖 {}", ["Let the agent merge to main", "Caught the agent red-handed", "Caught the agent on a second look"][s[2] as usize]));
+            }
+            Kind::Review(_, r) | Kind::Case(_, _, r) => {
+                let price = if let Kind::Case(_, h, _) = &p.kind {
+                    out.push(format!("🧠 {}", row(&mut m.hands.iter().map(|x| if *x == h.answer { 2 } else { u8::from(x.iter().any(|i| h.answer.contains(i))) }))));
+                    "📈"
+                } else {
+                    if let Kind::Review(pr, _) = &p.kind { out.push(format!("🔍 {}", row(&mut m.find.iter().map(|x| engine::near(*x, pr.answer))))) }
+                    "💸"
+                };
+                out.push(format!("{price} {}", hit(&m.cost, p.cost.answer)));
+                let sends: Vec<_> = m.sends.iter().map(|x| row(&mut x.iter().zip(&r.parts).map(|(x, part)| if *x == part.answer { 2 } else { 0 }))).collect();
+                out.push(format!("💬 {}", sends.join(" ")));
+                out.push(format!("🚢 {}", match (s[3] > 0, r.ok) {
+                    (true, true) => "Shipped it",
+                    (true, false) => "Blocked a sneaky bug",
+                    (false, true) => "Blocked perfectly good code",
+                    (false, false) => "Shipped a sneaky bug",
+                }));
+                out.push(String::new());
+            }
+        }
+        out.push(if let Kind::Case(Symptom { bars, .. }, ..) = &p.kind {
+            let last = bars.last()?;
+            format!("📉 {} down to {}", last.before, last.after)
+        } else {
+            format!("⚡ {} {} down to {}", commas(*p.race.work[0].last()?), p.race.unit, commas(*p.race.work[1].last()?))
+        });
         let run = self.streak();
-        if !c.practice && run > 1 { text += &format!("\n🔥 {run} days in a row") }
-        Some(text)
+        if !c.practice && m.day == self.today() && run > 1 { out.push(format!("🔥 {run} days in a row")) }
+        out.push(SITE.to_owned());
+        Some(out.join("\n"))
     }
 }
 
@@ -333,63 +644,98 @@ pub fn commas(n: u64) -> String {
     out
 }
 
-fn numbers<'a>(list: impl IntoIterator<Item = &'a u8>) -> Value {
-    Value::Array(list.into_iter().map(|n| Value::from(*n)).collect())
-}
+// The save. It's one JSON text, read with care: a damaged part is skipped, so it can't take the rest with it.
 
-fn write_play(c: &Play) -> Value {
+fn object<const N: usize>(entries: [(&str, Value); N]) -> Value {
+    Value::Object(entries.into_iter().map(|(k, v)| (k.to_owned(), v)).collect())
+}
+fn numbers(list: &[u8]) -> Value { Value::Array(list.iter().map(|n| Value::from(*n)).collect()) }
+fn maybe(list: &[Option<u8>]) -> Value { Value::Array(list.iter().map(|n| n.map_or(Value::Null, Value::from)).collect()) }
+
+fn write_moves(m: &Moves) -> Value {
     object([
-        ("id".into(), Value::from(c.id as u64)),
-        ("day".into(), Value::from(u64::from(c.day))),
-        ("stage".into(), Value::from(c.stage)),
-        ("slots".into(), Value::Array(c.slots.iter().map(|s| s.map_or(Value::Null, Value::from)).collect())),
-        ("next".into(), c.next.map_or(Value::Null, |n| Value::from(n as u64))),
-        ("tries".into(), Value::Array(c.tries.iter().map(numbers).collect())),
-        ("cost".into(), numbers(&c.cost)),
-        ("steer".into(), numbers(&c.steer)),
-        ("bank".into(), numbers(&c.bank)),
-        ("opts".into(), numbers(&c.opts)),
+        ("id", m.id.map_or(Value::Null, |n| Value::from(n as u64))),
+        ("day", Value::from(u64::from(m.day))),
+        ("stage", Value::from(m.stage as u64)),
+        ("cost", numbers(&m.cost)),
+        ("slots", maybe(&m.slots)),
+        ("next", m.next.map_or(Value::Null, |n| Value::from(n as u64))),
+        ("tries", Value::Array(m.tries.iter().map(|t| numbers(t)).collect())),
+        ("steer", numbers(&m.steer)),
+        ("bank", numbers(&m.bank)),
+        ("opts", numbers(&m.opts)),
+        ("find", numbers(&m.find)),
+        ("hands", Value::Array(m.hands.iter().map(|t| numbers(t)).collect())),
+        ("held", numbers(&m.held)),
+        ("sends", Value::Array(m.sends.iter().map(|t| numbers(t)).collect())),
+        ("pick", maybe(&m.pick)),
+        ("verdict", m.verdict.map_or(Value::Null, Value::from)),
     ])
 }
 
-/// Numbers under `limit`, or nothing if any entry is something else.
-fn read_numbers(v: Option<&Value>, limit: u64) -> Option<Vec<u8>> {
-    v?.as_array()?.iter().map(|n| n.as_u64().filter(|n| *n < limit).map(|n| n as u8)).collect()
+/// Small numbers. A list that isn't there is empty, and anything else in it spoils the whole.
+fn read_numbers(v: Option<&Value>) -> Option<Vec<u8>> {
+    let Some(v) = v else { return Some(vec![]) };
+    v.as_array()?.iter().map(|n| u8::try_from(n.as_u64()?).ok()).collect()
 }
+fn read_lists(v: Option<&Value>) -> Option<Vec<Vec<u8>>> {
+    let Some(v) = v else { return Some(vec![]) };
+    v.as_array()?.iter().map(|x| read_numbers(Some(x))).collect()
+}
+fn read_maybe<const N: usize>(v: Option<&Value>) -> Option<[Option<u8>; N]> {
+    let Some(v) = v else { return Some([None; N]) };
+    let list: Option<Vec<_>> = v.as_array()?.iter().map(|n| if n.is_null() { Some(None) } else { u8::try_from(n.as_u64()?).ok().map(Some) }).collect();
+    list?.try_into().ok()
+}
+fn fixed<const N: usize>(lists: Vec<Vec<u8>>) -> Option<Vec<[u8; N]>> { lists.into_iter().map(|t| t.try_into().ok()).collect() }
+fn day(v: &Value) -> Option<u32> { v.get("day")?.as_u64().filter(|d| *d < 1_000_000).map(|d| d as u32) }
 
-/// A damaged entry is skipped, so it can't take the rest of the progress with it.
-fn read_play(v: &Value) -> Option<Play> {
-    let small = |key: &str, limit: u64| v.get(key).and_then(Value::as_u64).filter(|n| *n < limit);
-    let tries: Option<Vec<[u8; 5]>> =
-        v.get("tries")?.as_array()?.iter().map(|t| read_numbers(Some(t), 8)?.try_into().ok()).collect();
-    let slots: Vec<Option<u8>> =
-        v.get("slots")?.as_array()?.iter().map(|s| s.as_u64().filter(|n| *n < 8).map(|n| n as u8)).collect();
-    let mut play = Play {
-        id: small("id", lessons::all().lessons.len() as u64)? as usize,
-        day: small("day", u64::from(u32::MAX))? as u32,
-        practice: false,
-        stage: small("stage", 3)? as u8,
-        slots: slots.try_into().ok()?,
+fn read_moves(v: &Value) -> Option<Moves> {
+    let whole = |key: &str| v.get(key).filter(|x| !x.is_null()).map(|x| x.as_u64().map(|n| n as usize));
+    let mut m = Moves {
+        id: match whole("id") { Some(id) => Some(id.filter(|id| *id < lessons::all().lessons.len())?), None => None },
+        day: day(v)?,
+        stage: whole("stage")??,
+        cost: read_numbers(v.get("cost"))?,
+        slots: read_maybe(v.get("slots"))?,
         next: None,
-        tries: tries.filter(|t| t.len() <= TRIES)?,
-        cost: read_numbers(v.get("cost"), 4).filter(|p| p.len() <= 2)?,
-        steer: read_numbers(v.get("steer"), 8).filter(|p| p.len() <= 2)?,
-        bank: read_numbers(v.get("bank"), 8).filter(|p| p.len() == 8)?,
-        opts: read_numbers(v.get("opts"), 4).filter(|p| p.len() == 4)?,
+        tries: fixed(read_lists(v.get("tries"))?)?,
+        steer: read_numbers(v.get("steer"))?,
+        bank: read_numbers(v.get("bank"))?,
+        opts: read_numbers(v.get("opts"))?,
+        find: read_numbers(v.get("find"))?,
+        hands: read_lists(v.get("hands"))?,
+        held: read_numbers(v.get("held"))?,
+        sends: fixed(read_lists(v.get("sends"))?)?,
+        pick: read_maybe(v.get("pick"))?,
+        verdict: v.get("verdict").and_then(Value::as_bool),
     };
-    play.next = small("next", 5).map(|n| n as usize).filter(|n| !play.locked(*n)).or_else(|| play.next_slot());
-    Some(play)
+    let mixed = |list: &[u8], n: u8| { let mut l = list.to_vec(); l.sort_unstable(); l.is_empty() || l == (0..n).collect::<Vec<_>>() };
+    if !mixed(&m.bank, 8) || !mixed(&m.opts, 4) || !m.held.is_sorted_by(|a, b| a < b) { return None }
+    m.next = whole("next").flatten().filter(|n| *n < 5 && m.slots[*n].is_none() && !m.locked(*n)).or_else(|| m.next_slot());
+    Some(m)
 }
 
-fn read_save(v: &Value) -> (Vec<Entry>, Option<Play>) {
-    let log = v.get("log").and_then(Value::as_array).unwrap_or_default();
-    let entry = |e: &Value| {
-        let score = e.get("score")?.as_u64().filter(|s| *s <= 100)? as u8;
-        Some(Entry { score, play: read_play(e)? })
-    };
-    (log.iter().filter_map(entry).collect(), v.get("daily").and_then(read_play))
-}
+type Saved = (Vec<Entry>, Option<Moves>, Vec<(usize, u8)>);
 
-fn object<const N: usize>(entries: [(String, Value); N]) -> Value {
-    Value::Object(entries.into_iter().collect())
+fn read_save(v: &Value) -> Saved {
+    let list = |key: &str| v.get(key).and_then(Value::as_array).unwrap_or_default();
+    let score = |v: &Value| v.as_u64().filter(|s| *s <= 100).map(|s| s as u8);
+    // Version 0.1 had the moves next to the score, and played the library in order.
+    let old = v.get("runs").is_none();
+    let mut log: Vec<Entry> = list("log").iter().filter_map(|e| Some(Entry {
+        day: day(e)?,
+        score: score(e.get("score")?)?,
+        title: e.get("title").and_then(Value::as_str).unwrap_or_default().to_owned(),
+        moves: read_moves(if old { e } else { e.get("play")? }),
+    })).collect();
+    log.sort_by_key(|e| e.day);
+    let runs = if old { log.iter().filter_map(|e| Some((e.moves.as_ref()?.id?, e.score))).collect() } else {
+        list("runs").iter().filter_map(|r| {
+            let id = r.index(0)?.as_u64().filter(|id| (*id as usize) < lessons::all().lessons.len())?;
+            Some((id as usize, score(r.index(1)?)?))
+        }).collect()
+    };
+    let daily = if old { None } else { v.get("daily").and_then(read_moves) };
+    (log, daily, runs)
 }

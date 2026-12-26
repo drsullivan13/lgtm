@@ -56,8 +56,12 @@ cargo test                           # plays the screens with pointer events
 ./run-sim.sh <simulator id>          # xcrun simctl list devices available
 ```
 
+The app downloads today's puzzle and the next three mornings, and keeps them on the phone. `net.m` does the downloading, and
+`puzzle.rs` checks each file before anything is shown.
+
 Debug builds can play themselves for screenshots: `SIMCTL_CHILD_LGTM_DEMO="daily try:01234 next" ./run-sim.sh <id>`.
-The steps are in `ios/src/demo.rs`.
+`LGTM_DAY=2026-12-27` plays another day, and `LGTM_SITE` downloads from another copy of the site. The steps are in
+`ios/src/demo.rs`.
 
 `./bundle.sh device` makes the optimized iPhone app, unsigned, in `ios/target/release-app/device`. It also needs the
 `aarch64-apple-ios` Rust target.

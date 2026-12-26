@@ -1,54 +1,137 @@
-//! Plays the real screens with pointer events, with nothing drawn and nothing saved outside the test.
+//! Plays the real screens with pointer events, with nothing drawn, nothing downloaded and nothing saved outside the test.
 
-use crate::game::{Game, Screen, commas, verdict};
+use crate::dates::{FIRST, iso};
+use crate::game::{Game, Got, Just, Screen, commas, verdict};
 use crate::lessons;
+use crate::puzzle::{self, Bad, Kind, Puzzle};
+use crate::shelf::Answer;
 use rune::prefs::Prefs;
 use rune::{Env, Runtime};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
+use std::rc::Rc;
 
-thread_local! { static DAY: Cell<u32> = const { Cell::new(20_000) }; }
+thread_local! {
+    static DAY: Cell<u32> = const { Cell::new(FIRST) };
+    /// The days the app asked for, in order.
+    static ASKED: RefCell<Vec<u32>> = const { RefCell::new(vec![]) };
+}
 fn clock() -> u32 { DAY.get() }
+fn take_asked() -> Vec<u32> { ASKED.take() }
+
+const REVIEW: &str = include_str!("fixtures/review.json");
+const CASE: &str = include_str!("../../app/daily/2026-12-26.json");
+const BUILD: &str = include_str!("../../app/daily/2026-12-27.json");
+
+/// What the website has for a day.
+fn published(day: u32) -> Answer {
+    let file = format!("{}/../app/daily/{}.json", env!("CARGO_MANIFEST_DIR"), iso(day));
+    std::fs::read_to_string(file).map_or(Answer::Missing, Answer::File)
+}
 
 struct Phone { rt: Runtime<Game> }
 
 impl Phone {
-    fn new(prefs: Prefs) -> Phone {
-        let mut rt = crate::app().init(move || Game::new(prefs, clock)).headless_runtime((402.0, 874.0), Env::new(true, 3.0));
+    /// A phone with nothing downloaded yet.
+    fn bare(prefs: Prefs) -> Phone { Phone::sized(prefs, (402.0, 874.0)) }
+    fn sized(prefs: Prefs, size: (f32, f32)) -> Phone {
+        take_asked();
+        let fetch = Box::new(|day| ASKED.with_borrow_mut(|a| a.push(day)));
+        let prefs = Rc::new(RefCell::new(Some(prefs)));
+        let mut rt = crate::app().init(move || Game::new(prefs.take().expect("one phone"), clock, fetch)).headless_runtime(size, Env::new(true, 3.0));
         rt.set_safe_area([62.0, 0.0, 34.0, 0.0]);
         rt.frame(0.0);
         Phone { rt }
     }
-    fn settle(&mut self) { for _ in 0..90 { self.rt.frame(1.0 / 60.0); } }
-    fn find(&self, key: &str) -> Option<(f32, f32)> {
-        let e = self.rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some(key))?;
-        let [x, y, w, h] = e.rect;
-        Some((x + w / 2.0, y + h / 2.0))
+    /// A phone that has everything on the website.
+    fn new(prefs: Prefs) -> Phone {
+        let mut p = Phone::bare(prefs);
+        p.download(published);
+        p
     }
+    fn with(text: &str) -> Phone {
+        let mut p = Phone::bare(Prefs::memory());
+        p.s().arrived(clock(), Answer::File(text.to_owned()));
+        p.settle();
+        p
+    }
+    /// Answers every question the app has for the website.
+    fn download(&mut self, site: impl Fn(u32) -> Answer) -> Vec<u32> {
+        let mut all = vec![];
+        loop {
+            let asked = take_asked();
+            if asked.is_empty() { break }
+            for day in asked { all.push(day); self.s().arrived(day, site(day)); }
+        }
+        self.settle();
+        all
+    }
+    /// The game, to change it without a tap. The next frame draws it again.
+    fn s(&mut self) -> &mut Game {
+        self.rt.invalidate();
+        &mut self.rt.state
+    }
+    fn settle(&mut self) { for _ in 0..40 { self.rt.frame(1.0 / 60.0); } }
+    fn wait(&mut self, seconds: f32) { for _ in 0..(seconds * 60.0) as usize { self.rt.frame(1.0 / 60.0); } }
+    fn find(&self, key: &str) -> Option<[f32; 4]> {
+        Some(self.rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some(key))?.rect)
+    }
+    fn words(&self) -> String { self.rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.text).collect::<Vec<_>>().join("\n") }
+    fn sees(&self, words: &str) { assert!(self.words().contains(words), "{words:?} isn't in:\n{}", self.words()) }
     /// Scrolls the element into view, then taps the middle of it.
     fn tap(&mut self, key: &str) {
         self.settle();
-        for _ in 0..40 {
-            let (_, y) = self.find(key).unwrap_or_else(|| panic!("no {key} on {:?}", self.rt.state.screen));
-            let by = if y > 740.0 { 300.0 } else if y < 130.0 && key != "close" { -300.0 } else { break };
+        let middle = |p: &Phone| { let [x, y, w, h] = p.find(key).unwrap_or_else(|| panic!("no {key} on {:?}", p.rt.state.screen)); (x + w / 2.0, y + h / 2.0) };
+        for _ in 0..60 {
+            let (_, y) = middle(self);
+            let by = if y > 740.0 && key != "next" && key != "yes" && key != "no" { 300.0 } else if y < 130.0 && key != "close" { -300.0 } else { break };
             self.rt.wheel_xy(200.0, 400.0, 0.0, -by);
             self.settle();
         }
-        let (x, y) = self.find(key).unwrap();
+        let (x, y) = middle(self);
         self.rt.pointer_down(x, y);
         self.rt.pointer_up(x, y);
         self.settle();
     }
     fn tiles(&mut self, tiles: &[u8]) { for t in tiles { self.tap(&format!("tile-{t}")) } }
+    fn check(&mut self) { self.tap("next"); self.wait(2.0) }
+    fn puzzle(&self) -> std::sync::Arc<Puzzle> { self.rt.state.cur.as_ref().expect("a puzzle is open").p.clone() }
+    fn pick(&mut self, picks: [u8; 3]) { for (i, x) in picks.iter().enumerate() { if self.rt.state.cur.as_ref().unwrap().m.pick[i].is_none() { self.tap(&format!("pick-{i}-{x}")) } } }
+    /// Plays the open puzzle without a mistake.
     fn finish(&mut self) {
-        let (cost, steer) = { let l = self.rt.state.cur.as_ref().unwrap().lesson(); (l.cost.answer, l.steer.question.answer) };
-        self.tiles(&[0, 1, 2, 3, 4]);
+        let p = self.puzzle();
+        let cost = format!("option-{}", p.cost.answer);
+        match &p.kind {
+            Kind::Build(b) => {
+                self.tiles(&[0, 1, 2, 3, 4]);
+                self.check();
+                self.tap("next");
+                self.tap(&cost);
+                self.tap("next");
+                self.tap(&format!("option-{}", b.steer.answer));
+            }
+            Kind::Review(pr, _) => {
+                self.tap(&format!("line-{}", pr.answer));
+                self.tap("next");
+                self.tap(&cost);
+            }
+            Kind::Case(_, h, _) => {
+                self.tap(&cost);
+                self.tap("next");
+                for x in &h.answer { self.tap(&format!("thing-{x}")) }
+                self.tap("next");
+            }
+        }
         self.tap("next");
-        self.tap("next");
-        self.tap(&format!("option-{cost}"));
-        self.tap("next");
-        self.tap(&format!("option-{steer}"));
-        self.tap("next");
+        if let Some(r) = p.reply() {
+            self.pick(r.parts.each_ref().map(|x| x.answer));
+            self.tap("next");
+            self.tap("next");
+            self.tap(if r.ok { "yes" } else { "no" });
+            self.tap("next");
+        }
+        self.wait(1.2);
+        assert_eq!(self.rt.state.screen, Screen::Result);
     }
 }
 
@@ -60,146 +143,600 @@ fn store(name: &str) -> PathBuf {
 }
 
 #[test]
-fn a_whole_day_by_touch_is_saved_and_kept() {
-    let path = store("day");
+fn a_case_by_touch_is_saved_and_played_once() {
+    let path = store("case");
     let mut p = Phone::new(Prefs::at(&path));
+    p.sees("This week’s pattern");
     p.tap("read");
     assert_eq!(p.rt.state.screen, Screen::Lesson);
     p.tap("forward");
     assert_eq!(p.rt.state.frame, 1);
     p.tap("next");
-    p.tiles(&[0, 5, 2]);
-    // The app is closed in the middle of a try.
+    let puzzle = p.puzzle();
+    let Kind::Case(_, h, r) = &puzzle.kind else { panic!("the first day is a case") };
+    let wrong = u8::from(puzzle.cost.answer == 0);
+    p.tap(&format!("option-{wrong}"));
+    p.sees("One try left.");
+    p.tap(&format!("option-{}", puzzle.cost.answer));
+    p.tap("next");
+    // Closed halfway through a step, then opened without a connection.
+    p.tap(&format!("thing-{}", h.answer[0]));
     drop(p);
-    let mut p = Phone::new(Prefs::at(&path));
+    let mut p = Phone::bare(Prefs::at(&path));
+    assert_eq!(p.rt.state.got, Got::Ready);
     p.tap("go");
-    assert_eq!(p.rt.state.cur.as_ref().unwrap().slots, [Some(0), Some(5), Some(2), None, None]);
-    p.tiles(&[3, 4]);
+    assert_eq!(p.rt.state.cur.as_ref().unwrap().m.held, [h.answer[0]]);
+    if h.answer.len() > 1 {
+        p.tap("next");
+        p.sees("Right so far, but there’s more. Two tries left.");
+        p.tap(&format!("thing-{}", h.answer[0]));
+    }
+    for x in &h.answer[1..] { p.tap(&format!("thing-{x}")) }
     p.tap("next");
-    assert_eq!(p.rt.state.cur.as_ref().unwrap().marks(), [[2, 0, 2, 2, 2]]);
-    p.tiles(&[1]);
     p.tap("next");
+    // The first comment gets one part wrong, which is crossed out while the others stay.
+    let answer = r.parts.each_ref().map(|x| x.answer);
+    p.pick([(answer[0] + 1) % 3, answer[1], answer[2]]);
     p.tap("next");
-    assert!(p.find("peek").is_some(), "the finished code shows above the cost question");
-    p.tap("option-1");
+    p.sees("2 of 3 right. Two tries left.");
+    assert_eq!(p.rt.state.cur.as_ref().unwrap().m.pick, [None, Some(answer[1]), Some(answer[2])]);
+    p.tap(&format!("pick-0-{}", (answer[0] + 1) % 3));
+    assert_eq!(p.rt.state.cur.as_ref().unwrap().m.pick[0], None, "a wrong choice can't be picked again");
+    p.pick(answer);
     p.tap("next");
-    p.tap("option-1");
+    p.sees("Second draft, much clearer");
     p.tap("next");
-    assert_eq!(p.rt.state.screen, Screen::Result);
-    assert_eq!(p.rt.state.log[0].score, 90);
-    drop(p);
-    let mut p = Phone::new(Prefs::at(&path));
-    assert_eq!((p.rt.state.streak(), p.rt.state.best(0)), (1, Some(90)));
-    p.tap("go");
-    assert_eq!(p.rt.state.screen, Screen::Result);
-    assert_eq!(p.rt.state.share_text().unwrap(), "👍 LGTM Binary search\n90/100 “Approved with one nit”\n\n🟩🪤🟩🟩🟩\n🟩🟩🟩🟩🟩\n\n💸 Priced it first try\n🤖 Caught the agent red-handed\n⚡ 1,000,000 looks down to 19");
-}
-
-#[test]
-fn a_new_day_brings_the_next_lesson_and_a_streak() {
-    let mut p = Phone::new(Prefs::memory());
-    p.tap("go");
-    p.finish();
-    DAY.set(20_001);
+    p.tap(if r.ok { "yes" } else { "no" });
+    p.wait(2.0);
+    assert!(p.find("stamp").is_some() && p.find("recovery").is_some());
+    p.tap("next");
+    let score = p.rt.state.log[0].score;
+    assert_eq!(u32::from(score), crate::engine::review_score(if h.answer.len() > 1 { 2 } else { 1 }, 2, 2, 1));
+    let shared = p.rt.state.share_text().unwrap();
+    p.tap("answers");
+    p.sees("What to tell your agent");
     p.tap("done");
-    p.tap("go");
-    assert_eq!(p.rt.state.cur.as_ref().unwrap().id, 1);
-    p.finish();
-    let text = p.rt.state.share_text().unwrap();
-    assert!(text.starts_with("👍 LGTM First bad commit\n100/100 “Safe to ship on a Friday”") && text.ends_with("\n🔥 2 days in a row"), "{text}");
-}
-
-#[test]
-fn coming_back_on_a_new_day_leaves_yesterdays_result() {
-    let mut p = Phone::new(Prefs::memory());
-    p.tap("go");
-    p.finish();
-    p.rt.state.came_back();
-    assert_eq!(p.rt.state.screen, Screen::Result, "the same day stays put");
-    DAY.set(20_001);
-    p.rt.state.came_back();
+    p.sees(&format!("{score} out of 100"));
+    // It can't be played again, but it can be looked at.
+    p.s().play_daily();
     assert_eq!(p.rt.state.screen, Screen::Home);
+    drop(p);
+    let mut p = Phone::bare(Prefs::at(&path));
+    p.tap("go");
+    assert_eq!((p.rt.state.screen, p.rt.state.share_text().unwrap()), (Screen::Result, shared));
 }
 
 #[test]
-fn practice_is_never_saved() {
+fn a_build_by_touch() {
+    DAY.set(FIRST + 1);
+    let mut p = Phone::with(BUILD);
+    p.tap("go");
+    p.tiles(&[0, 5, 2, 3, 4]);
+    p.tap("next");
+    assert!(p.rt.state.motion.busy(), "the lines turn over");
+    p.wait(2.0);
+    assert_eq!(p.rt.state.cur.as_ref().unwrap().m.marks(), [[2, 0, 2, 2, 2]]);
+    p.sees("Trap");
+    p.tiles(&[1]);
+    p.check();
+    p.sees("Solved in 2 tries");
+    p.tap("next");
+    assert!(p.find("peek").is_some(), "the finished code shows above the question");
+    let puzzle = p.puzzle();
+    let Kind::Build(b) = &puzzle.kind else { panic!("the second day is a build") };
+    p.tap(&format!("option-{}", puzzle.cost.answer));
+    p.tap("next");
+    p.tap(&format!("option-{}", b.steer.answer));
+    p.tap("next");
+    let text = p.rt.state.share_text().unwrap();
+    assert!(text.starts_with(&format!("👍 LGTM #2 {}\n90/100 “Approved with one nit”\n\n🟩🪤🟩🟩🟩\n🟩🟩🟩🟩🟩\n\n💸 Priced it first try\n🤖 Caught the agent red-handed\n⚡ ", puzzle.title)), "{text}");
+    assert!(text.ends_with("\nhttps://drsullivan13.github.io/lgtm/"), "{text}");
+}
+
+#[test]
+fn a_review_by_touch() {
+    let mut p = Phone::with(REVIEW);
+    p.tap("go");
+    let puzzle = p.puzzle();
+    let Kind::Review(pr, r) = &puzzle.kind else { panic!("the fixture is a review") };
+    let cold = (0..pr.code.len() as u8).find(|i| i.abs_diff(pr.answer) > 2 && !pr.code[usize::from(*i)].trim().is_empty()).unwrap();
+    p.tap(&format!("line-{cold}"));
+    p.sees("3 tries left. “Close” means within two lines.");
+    p.tap(&format!("line-{}", pr.answer));
+    p.sees("Got it on the second look");
+    p.tap("next");
+    p.tap(&format!("option-{}", puzzle.cost.answer));
+    p.tap("next");
+    p.pick(r.parts.each_ref().map(|x| x.answer));
+    p.tap("next");
+    p.tap("next");
+    p.tap(if r.ok { "no" } else { "yes" });
+    assert_eq!(p.rt.state.just, Some(Just::Judged));
+    p.tap("next");
+    let text = p.rt.state.share_text().unwrap();
+    let ship = if r.ok { "Blocked perfectly good code" } else { "Shipped a sneaky bug" };
+    assert!(text.contains(&format!("\n\n🔍 ⬛🟩\n💸 🟩\n💬 🟩🟩🟩\n🚢 {ship}\n\n⚡ ")), "{text}");
+}
+
+#[test]
+fn every_kind_can_be_lost() {
+    for text in [CASE, BUILD, REVIEW] {
+        let mut p = Phone::with(text);
+        p.tap("go");
+        let q = p.puzzle();
+        let wrong: Vec<u8> = (0..4).filter(|i| *i != q.cost.answer).collect();
+        let costs = |p: &mut Phone| { for x in &wrong[..2] { p.tap(&format!("option-{x}")) } p.tap("next") };
+        match &q.kind {
+            Kind::Build(b) => {
+                for _ in 0..5 { p.tiles(&[1, 0, 5, 6, 7]); p.check() }
+                p.sees("Out of tries. Here’s how it goes");
+                p.tap("next");
+                costs(&mut p);
+                for x in (0..b.steer.options.len() as u8).filter(|x| *x != b.steer.answer).take(2) { p.tap(&format!("option-{x}")) }
+                p.tap("next");
+            }
+            Kind::Review(pr, _) => {
+                for i in (0..pr.code.len()).filter(|i| *i != usize::from(pr.answer) && !pr.code[*i].trim().is_empty()).take(4) { p.tap(&format!("line-{i}")) }
+                p.sees("It slipped past you");
+                p.tap("next");
+                costs(&mut p);
+            }
+            Kind::Case(_, h, _) => {
+                costs(&mut p);
+                let x = (0..h.things.len()).find(|i| Some(*i) != h.open && h.answer != [*i as u8]).unwrap();
+                for _ in 0..3 { p.tap(&format!("thing-{x}")); p.tap("next") }
+                p.sees("Here’s how it goes");
+                p.tap("next");
+            }
+        }
+        if let Some(r) = q.reply() {
+            // Three choices and three tries, so the third always lands.
+            for n in 1..=3 { p.pick(r.parts.each_ref().map(|x| (x.answer + n) % 3)); p.tap("next") }
+            p.sees("Third draft, but it lands");
+            p.tap("next");
+            p.tap(if r.ok { "no" } else { "yes" });
+            p.tap("next");
+        }
+        let score = p.rt.state.log[0].score;
+        assert!(score < 40, "{score}");
+        assert!(p.rt.state.share_text().unwrap().starts_with("👀 LGTM #"));
+    }
+}
+
+#[test]
+fn a_streak_history_and_past_results() {
+    let mut p = Phone::new(Prefs::memory());
+    for n in 0..3 {
+        DAY.set(FIRST + n);
+        p.s().came_back();
+        p.download(published);
+        p.tap("go");
+        p.finish();
+        p.tap("done");
+    }
+    assert_eq!((p.rt.state.streak(), p.rt.state.best_streak()), (3, 3));
+    p.sees("3 days in a row");
+    p.sees("Your last seven days");
+    p.tap("history");
+    p.sees("3 puzzles played");
+    p.sees("December 2026");
+    p.tap(&format!("day-{}", FIRST + 1));
+    assert_eq!((p.rt.state.screen, p.rt.state.cur.as_ref().unwrap().m.day), (Screen::Result, FIRST + 1));
+    let text = p.rt.state.share_text().unwrap();
+    assert!(text.starts_with("👍 LGTM #2 ") && !text.contains("in a row"), "{text}");
+    p.tap("done");
+    assert_eq!(p.rt.state.screen, Screen::History);
+    // December is the first month, and January hasn't come.
+    p.tap("forward");
+    p.tap("back");
+    p.sees("December 2026");
+    p.tap("close");
+    assert_eq!(p.rt.state.screen, Screen::Home);
+    DAY.set(FIRST + 7);
+    p.tap("history");
+    p.sees("January 2027");
+    p.tap("back");
+    p.sees("December 2026");
+}
+
+#[test]
+fn practice_counts_for_the_library_only() {
     let path = store("practice");
     let mut p = Phone::new(Prefs::at(&path));
     p.tap("lesson-7");
     p.tap("next");
     p.finish();
-    assert_eq!(p.rt.state.screen, Screen::Result);
-    assert!(p.rt.state.log.is_empty() && !path.exists());
-    assert!(!p.rt.state.share_text().unwrap().contains("in a row"));
-    p.tap("done");
-    assert_eq!(p.rt.state.screen, Screen::Home);
-}
-
-#[test]
-fn missing_everything_reads_as_a_miss() {
-    let mut p = Phone::new(Prefs::memory());
-    p.tap("go");
-    for _ in 0..5 { p.tiles(&[1, 0, 5, 6, 7]); p.tap("next"); }
-    p.tap("next");
-    p.tap("option-0");
-    p.tap("option-2");
-    p.tap("next");
-    p.tap("option-0");
-    p.tap("option-2");
-    p.tap("next");
+    assert!(p.rt.state.log.is_empty());
+    assert_eq!((p.rt.state.best(7), p.rt.state.streak()), (Some(100), 0));
     let text = p.rt.state.share_text().unwrap();
-    assert!(text.starts_with("👀 LGTM? Binary search\n0/100 “Rolled back before standup”\n\n🟨🟨🪤🪤🪤\n"), "{text}");
-    assert!(text.contains("💸 Sent the cloud bill to finance\n🤖 Let the agent merge to main\n"));
+    assert!(!text.contains("in a row") && !text.contains('#'), "{text}");
+    p.tap("done");
+    drop(p);
+    let p = Phone::bare(Prefs::at(&path));
+    assert_eq!(p.rt.state.best(7), Some(100));
 }
 
 #[test]
-fn every_screen_of_every_lesson_fits_the_phone_with_big_enough_targets() {
-    for (id, l) in lessons::all().lessons.iter().enumerate() {
-        let mut p = Phone::new(Prefs::memory());
-        let check = |p: &mut Phone, at: &str| {
-            p.settle();
-            for e in p.rt.elements().into_iter().filter(|e| !e.exiting) {
-                let r = e.rect;
-                assert!(r[0] >= -0.5 && r[0] + r[2] <= 402.5, "{} {at}: {:?} is off the side at {r:?}", l.title, e.key);
-                if e.role == "button" { assert!(r[3] >= 43.9 && r[2] >= 43.9, "{} {at}: {:?} is only {r:?}", l.title, e.key) }
-            }
-        };
-        p.rt.state.practice(id);
-        for f in 0..l.viz.len() { p.rt.state.frame = f; p.rt.frame(0.0); check(&mut p, "lesson"); }
-        p.rt.state.play();
-        check(&mut p, "build");
-        for t in [1, 0, 5, 6, 7] { p.rt.state.place(t); }
-        p.rt.state.check();
-        check(&mut p, "marked");
-        for t in 0..5 { p.rt.state.place(t); }
-        p.rt.state.check();
-        check(&mut p, "built");
-        p.rt.state.next_stage();
-        check(&mut p, "cost");
-        p.rt.state.pick_cost(l.cost.answer);
-        check(&mut p, "priced");
-        p.rt.state.next_stage();
-        check(&mut p, "agent");
-        p.rt.state.pick_steer(l.steer.question.answer);
-        check(&mut p, "caught");
-        p.rt.state.next_stage();
-        check(&mut p, "result");
+fn mornings_work_offline() {
+    let path = store("offline");
+    let mut p = Phone::bare(Prefs::at(&path));
+    p.sees("Getting today’s puzzle.");
+    assert_eq!(p.download(published), [FIRST, FIRST + 1, FIRST + 2, FIRST + 3]);
+    drop(p);
+    // Three mornings later, with no connection.
+    DAY.set(FIRST + 3);
+    let mut p = Phone::bare(Prefs::at(&path));
+    p.download(|_| Answer::Failed);
+    assert_eq!(p.rt.state.got, Got::Ready);
+    p.tap("go");
+    p.finish();
+    p.tap("done");
+    // The fourth isn't there.
+    DAY.set(FIRST + 4);
+    p.s().came_back();
+    p.download(|_| Answer::Failed);
+    p.sees("No puzzle yet");
+    assert!(p.find("go").is_none());
+    p.tap("again");
+    p.sees("Getting today’s puzzle.");
+    p.download(published);
+    assert_eq!(p.rt.state.got, Got::Ready);
+    // Coming back to the app tries again too.
+    DAY.set(FIRST + 8);
+    p.s().came_back();
+    p.download(|_| Answer::Failed);
+    p.s().came_back();
+    assert_eq!(take_asked(), [FIRST + 8]);
+}
+
+#[test]
+fn a_missing_day_is_the_same_lesson_for_everyone() {
+    let path = store("spare");
+    DAY.set(FIRST + 20);
+    let mut p = Phone::bare(Prefs::at(&path));
+    p.download(|_| Answer::Missing);
+    let lesson = &lessons::all().lessons[21 % 14].puzzle;
+    p.sees(&lesson.title);
+    p.tap("go");
+    p.finish();
+    assert!(p.rt.state.share_text().unwrap().starts_with(&format!("👍 LGTM #21 {}", lesson.title)));
+    drop(p);
+    let p = Phone::bare(Prefs::at(&path));
+    assert_eq!(p.rt.state.past(FIRST + 20).unwrap().p.title, lesson.title);
+}
+
+#[test]
+fn a_correction_arrives_until_someone_starts() {
+    let fixed = CASE.replacen("\"title\":\"", "\"title\":\"New ", 1);
+    let site = |text: String| move |day| if day == FIRST { Answer::File(text.clone()) } else { Answer::Failed };
+    let mut p = Phone::new(Prefs::memory());
+    // Looking at the lesson doesn't start it.
+    p.tap("read");
+    p.tap("close");
+    p.s().open();
+    p.download(site(fixed.clone()));
+    p.sees("New ");
+    p.tap("go");
+    // It's open, so it stays, even before the first move.
+    p.s().open();
+    p.s().arrived(FIRST, Answer::File(CASE.to_owned()));
+    assert!(p.puzzle().title.starts_with("New ") && p.rt.state.puzzle(FIRST).unwrap().title.starts_with("New "));
+    take_asked();
+    p.tap("option-0");
+    p.tap("close");
+    p.s().open();
+    assert!(!take_asked().contains(&FIRST), "a puzzle that was started isn't downloaded again");
+    p.s().arrived(FIRST, Answer::File(CASE.to_owned()));
+    assert!(p.rt.state.puzzle(FIRST).unwrap().title.starts_with("New "));
+}
+
+#[test]
+fn puzzles_for_a_newer_app_ask_for_an_update() {
+    for text in [CASE.replacen("\"v\":1", "\"v\":2", 1), CASE.replacen("\"kind\":\"case\"", "\"kind\":\"duel\"", 1)] {
+        assert_eq!(puzzle::read(&text), Err(Bad::New));
+        let p = Phone::with(&text);
+        p.sees("Time to update");
+        assert!(p.find("go").is_none() && p.find("again").is_none());
     }
 }
 
 #[test]
-fn a_damaged_save_starts_fresh() {
+fn broken_downloads_never_crash() {
+    let p = Phone::with("<!DOCTYPE html>");
+    p.sees("No puzzle yet");
+    // With a good copy on the phone, a broken one changes nothing.
+    let mut p = Phone::with(CASE);
+    p.s().arrived(FIRST, Answer::File("{\"v\":1".into()));
+    assert_eq!(p.rt.state.got, Got::Ready);
+
+    for text in [CASE, BUILD, REVIEW] {
+        // Cut short anywhere.
+        for (i, _) in text.char_indices().step_by(7) { assert!(i == text.trim_end().len() || puzzle::read(&text[..i]).is_err()) }
+        // Every value replaced by something else, one at a time. What still reads must be playable.
+        let whole = rune::rune_json::parse_owned(text).unwrap();
+        let mut n = 0;
+        while let Some(changed) = replaced(&whole, n) {
+            for bad in changed {
+                if puzzle::read(&bad).is_ok() { walk(&bad) }
+            }
+            n += 1;
+        }
+        assert!(n > 60, "{n}");
+    }
+}
+
+/// The JSON with its `n`th value replaced in several ways.
+fn replaced(v: &rune::rune_json::Value, n: usize) -> Option<Vec<String>> {
+    use rune::rune_json::Value;
+    fn put(v: &mut Value, n: &mut usize, new: &Value) -> bool {
+        if *n == 0 { *v = new.clone(); return true }
+        *n -= 1;
+        if let Some(list) = v.as_array_mut() { return list.iter_mut().any(|x| put(x, n, new)) }
+        v.as_object_mut().is_some_and(|list| list.iter_mut().any(|(_, x)| put(x, n, new)))
+    }
+    [Value::Null, Value::from(99_u64), Value::from(-1_i64), Value::from(""), Value::Array(vec![]), Value::from(u64::MAX)].iter().map(|new| {
+        let mut v = v.clone();
+        let mut n = n;
+        put(&mut v, &mut n, new).then(|| v.to_string())
+    }).collect()
+}
+
+/// Draws every screen of a puzzle.
+fn walk(text: &str) {
+    let mut p = Phone::with(text);
+    tour(&mut p, |_, _| {});
+}
+
+/// Goes through a puzzle, first wrong and then right, and stops at every screen.
+fn tour(p: &mut Phone, mut look: impl FnMut(&mut Phone, &str)) {
+    let mut at = |p: &mut Phone, name: &str| { p.rt.frame(1.0 / 60.0); look(p, name) };
+    at(p, "home");
+    if p.rt.state.cur.is_none() { p.s().read_daily() }
+    let q = p.puzzle();
+    for f in 0..q.viz.len() { p.s().frame = f; p.rt.frame(0.0); at(p, "lesson") }
+    p.s().play();
+    let cost = |p: &mut Phone, at: &mut dyn FnMut(&mut Phone, &str)| {
+        at(p, "cost");
+        p.s().cost((q.cost.answer + 1) % 4);
+        at(p, "cost, one wrong");
+        p.s().cost(q.cost.answer);
+        at(p, "cost, solved");
+        p.s().next_stage();
+    };
+    match &q.kind {
+        Kind::Build(b) => {
+            at(p, "build");
+            for t in [1, 0, 5, 6, 7] { p.s().place(t); }
+            at(p, "full");
+            p.s().check();
+            at(p, "marked");
+            for t in 0..5 { p.s().place(t); }
+            p.s().check();
+            at(p, "built");
+            p.s().next_stage();
+            cost(p, &mut at);
+            at(p, "agent");
+            p.s().steer((b.steer.answer + 1) % b.steer.options.len() as u8);
+            at(p, "agent, one wrong");
+            p.s().steer(b.steer.answer);
+            at(p, "agent, solved");
+            p.s().next_stage();
+        }
+        Kind::Review(pr, _) => {
+            at(p, "find");
+            for i in (0..pr.code.len() as u8).filter(|i| *i != pr.answer).take(3) { p.s().find(i); }
+            at(p, "find, wrong");
+            p.s().find(pr.answer);
+            at(p, "found");
+            p.s().next_stage();
+            cost(p, &mut at);
+        }
+        Kind::Case(_, h, _) => {
+            cost(p, &mut at);
+            at(p, "hands");
+            for i in 0..h.things.len() as u8 { p.s().hold(i); }
+            at(p, "hands, all held");
+            p.s().try_hands();
+            at(p, "hands, wrong");
+            for i in &h.answer { p.s().hold(*i); }
+            p.s().try_hands();
+            at(p, "hands, solved");
+            p.s().next_stage();
+        }
+    }
+    if let Some(r) = q.reply() {
+        at(p, "comment");
+        for n in [1, 2, 0] {
+            for (i, x) in r.parts.iter().enumerate() { p.s().pick(i, (x.answer + n) % 3); }
+            p.s().post();
+            at(p, "comment, sent");
+        }
+        p.s().next_stage();
+        at(p, "verdict");
+        p.s().judge(!r.ok);
+        at(p, "judged");
+        p.s().next_stage();
+    }
+    at(p, "result");
+    p.s().answers = true;
+    p.rt.frame(0.0);
+    at(p, "answers");
+}
+
+/// Everything stays on the screen, and everything to tap is big enough. Eight things in a row may be narrower.
+fn fits(p: &mut Phone, width: f32, name: &str) {
+    p.settle();
+    let all = p.rt.elements();
+    for e in all.iter().filter(|e| !e.exiting) {
+        let r = e.rect;
+        let rays = r[2] > 1000.0;
+        assert!(rays || r[0] >= -0.5 && r[0] + r[2] <= width + 0.5, "{name}: {:?} {:?} is off the side at {r:?}", e.key, e.text);
+        if e.role == "button" || e.role == "slider" {
+            // On the narrowest phone, seven days in a row can't reach 44 points either.
+            let narrow = e.key.as_deref().is_some_and(|k| k.starts_with("thing-") || k.starts_with("day-") && width < 375.0);
+            assert!(r[3] >= 43.9 && r[2] >= if narrow { 31.0 } else { 43.9 }, "{name}: {:?} is only {r:?}", e.key);
+            assert!(e.accessible_name.as_ref().is_some_and(|n| !n.trim().is_empty()), "{name}: {:?} has no name", e.key);
+        }
+    }
+}
+
+#[test]
+fn every_screen_fits_with_big_enough_targets() {
+    let mut texts: Vec<_> = (0..).map_while(|n| if let Answer::File(t) = published(FIRST + n) { Some(t) } else { None }).collect();
+    assert!(texts.len() >= 9);
+    texts.push(REVIEW.to_owned());
+    // More puzzles to try, in development.
+    if let Ok(dir) = std::env::var("LGTM_MORE") { texts.extend(std::fs::read_dir(dir).unwrap().map(|f| std::fs::read_to_string(f.unwrap().path()).unwrap())) }
+    // The approved phone, and the narrowest one that iOS 15 runs on.
+    for (width, height) in [(402.0, 874.0), (320.0, 568.0)] {
+        for text in &texts {
+            let mut p = Phone::sized(Prefs::memory(), (width, height));
+            p.s().arrived(FIRST, Answer::File(text.clone()));
+            let title = puzzle::read(text).unwrap().title;
+            tour(&mut p, |p, at| fits(p, width, &format!("{title}, {at}, {width}")));
+            p.s().home();
+            fits(&mut p, width, "home, played");
+            p.s().history();
+            fits(&mut p, width, "history");
+        }
+        for (id, l) in lessons::all().lessons.iter().enumerate() {
+            let mut p = Phone::sized(Prefs::memory(), (width, height));
+            p.s().practice(id);
+            tour(&mut p, |p, at| fits(p, width, &format!("{}, {at}, {width}", l.puzzle.title)));
+        }
+    }
+}
+
+/// What version 0.1 saved: the moves next to the score, a lesson number, and no list of runs.
+const OLD: &str = r#"{"log":[{"id":0,"day":20810,"stage":2,"slots":[null,null,null,null,null],"next":null,"tries":[[0,5,2,3,4],[0,1,2,3,4]],"cost":[1],"steer":[1],"bank":[0,1,2,3,4,5,6,7],"opts":[0,1,2,3],"score":90},
+{"id":1,"day":20811,"stage":2,"slots":[null,null,null,null,null],"next":null,"tries":[[0,1,2,3,4]],"cost":[0],"steer":[0],"bank":[0,1,2,3,4,5,6,7],"opts":[0,1,2,3],"score":100},
+{"id":2,"day":20812,"stage":2,"slots":[null,null,null,null,null],"next":null,"tries":[[0,1,2,3,4]],"cost":[1],"steer":[0],"bank":[0,1,2,3,4,5,6,7],"opts":[0,1,2,3],"score":80}],
+"daily":{"id":3,"day":20813,"stage":0,"slots":[0,null,null,null,null],"next":1,"tries":[],"cost":[],"steer":[],"bank":[0,1,2,3,4,5,6,7],"opts":[0,1,2,3],"score":0}}"#;
+
+fn saved(text: &str) -> Prefs {
     let mut prefs = Prefs::memory();
-    prefs.set("progress", "{\"log\":[{\"id\":99}],\"daily\":{\"id\":0,\"tries\":[[9]]}}").unwrap();
-    let g = Game::new(prefs, clock);
-    assert!(g.log.is_empty() && g.daily.is_none());
+    prefs.set("progress", text).unwrap();
+    prefs
+}
+
+#[test]
+fn old_saves_still_count() {
+    let mut p = Phone::new(saved(OLD));
+    assert_eq!((p.rt.state.streak(), p.rt.state.best(0), p.rt.state.best(2)), (3, Some(90), Some(80)));
+    assert!(p.rt.state.daily.is_none(), "today is the shared puzzle now");
+    p.tap("day-20810");
+    p.sees("Before puzzle 1");
+    p.sees("Binary search");
+    let text = p.rt.state.share_text().unwrap();
+    assert!(text.starts_with("👍 LGTM Binary search\n90/100 "), "{text}");
+    p.tap("done");
+    p.tap("go");
+    p.finish();
+    assert!(p.rt.state.share_text().unwrap().contains("\n🔥 4 days in a row\n"));
+    p.tap("done");
+    p.tap("history");
+    // The numbers are about the shared puzzles, as on the web.
+    p.sees("One puzzle played");
+}
+
+#[test]
+fn damaged_saves_keep_what_they_can() {
+    for text in ["", "[]", "{", "{\"log\":7,\"daily\":[],\"runs\":{}}", "{\"log\":[{\"id\":99}],\"daily\":{\"id\":0,\"tries\":[[9]]}}"] {
+        let p = Phone::new(saved(text));
+        assert!(p.rt.state.log.is_empty() && p.rt.state.daily.is_none() && p.rt.state.got == Got::Ready);
+    }
+    // One entry lost its moves. Its score still counts, and the others are whole.
+    let mut p = Phone::new(saved(&OLD.replacen("[[0,1,2,3,4]]", "[[0,1,2,3,4],[7]]", 1)));
+    assert_eq!((p.rt.state.log.len(), p.rt.state.streak()), (3, 3));
+    p.tap("day-20811");
+    assert_eq!(p.rt.state.screen, Screen::Home);
+    // Moves that don't belong to the puzzle are dropped, and it's dealt again.
+    let case = r#"{"log":[],"daily":{"id":null,"day":20813,"stage":1,"cost":[9,9],"held":[77]},"runs":[]}"#;
+    let mut p = Phone::new(saved(case));
+    p.tap("go");
+    assert_eq!(p.rt.state.cur.as_ref().unwrap().m.stage, 0);
+    // Every number of a real save changed, one at a time.
+    for (i, _) in OLD.match_indices(|c: char| c.is_ascii_digit()) {
+        for x in ["9", "null", "-1"] { drop(Phone::new(saved(&format!("{}{x}{}", &OLD[..i], &OLD[i + 1..])))) }
+    }
+}
+
+#[test]
+fn motion_runs_once_and_lands() {
+    let mut p = Phone::with(CASE);
+    p.tap("go");
+    let q = p.puzzle();
+    let Kind::Case(_, h, r) = &q.kind else { unreachable!() };
+    p.s().cost(q.cost.answer);
+    p.s().next_stage();
+    for i in &h.answer { p.s().hold(*i); }
+    p.rt.frame(0.0);
+    p.tap("next");
+    p.wait(3.5);
+    assert!((p.rt.state.motion.race() - 1.0).abs() < 1e-9);
+    p.tap("again");
+    assert!(p.rt.state.motion.race() < 1.0, "it runs again when asked");
+    p.wait(3.0);
+    assert!((p.rt.state.motion.race() - 1.0).abs() < 1e-9);
+    p.tap("next");
+    p.pick(r.parts.each_ref().map(|x| x.answer));
+    p.tap("next");
+    p.tap("next");
+    p.tap(if r.ok { "yes" } else { "no" });
+    // The chart waits until it's on screen.
+    p.rt.wheel_xy(200.0, 400.0, 0.0, -900.0);
+    p.wait(3.0);
+    assert_eq!(p.rt.state.motion.recover(2), (1.0, 0.0, 1.0));
+    p.tap("next");
+    p.wait(1.5);
+    assert!(p.rt.state.motion.glow);
+}
+
+#[test]
+fn coming_back_on_a_new_day() {
+    let mut p = Phone::new(Prefs::memory());
+    p.tap("go");
+    p.finish();
+    p.s().came_back();
+    assert_eq!(p.rt.state.screen, Screen::Result, "the same day stays put");
+    DAY.set(FIRST + 1);
+    p.s().came_back();
+    assert_eq!(p.rt.state.screen, Screen::Home);
+    // In the middle of a puzzle, it stays, and the score goes to the day it was started.
+    p.download(published);
+    p.tap("go");
+    DAY.set(FIRST + 2);
+    p.s().came_back();
+    assert_eq!(p.rt.state.screen, Screen::Play);
+    p.finish();
+    assert_eq!(p.rt.state.log.last().unwrap().day, FIRST + 1);
 }
 
 #[test]
 fn words_and_numbers() {
-    assert_eq!([commas(20), commas(1_000), commas(1_000_000)], ["20", "1,000", "1,000,000"]);
+    assert_eq!([commas(20), commas(1_000), commas(3_200_000_000)], ["20", "1,000", "3,200,000,000"]);
     assert_eq!([100, 90, 80, 79, 60, 59, 40, 39].map(verdict), [
         "Safe to ship on a Friday", "Approved with one nit", "Approved with one nit", "Works on my machine",
         "Works on my machine", "Passed after I re-ran CI", "Passed after I re-ran CI", "Rolled back before standup",
     ]);
+}
+
+#[test]
+fn less_motion_and_larger_text() {
+    let mut p = Phone::with(BUILD);
+    p.rt.set_system_reduced_motion(true);
+    p.settle();
+    p.tap("go");
+    p.tiles(&[0, 5, 2, 3, 4]);
+    p.tap("next");
+    assert!(!p.rt.state.motion.busy());
+    p.sees("Trap");
+
+    for text in [CASE, BUILD, REVIEW] {
+        let mut p = Phone::with(text);
+        p.rt.set_system_text_scale(1.6);
+        tour(&mut p, |p, at| fits(p, 402.0, &format!("large text, {at}")));
+        p.s().history();
+        fits(&mut p, 402.0, "large text, history");
+    }
 }

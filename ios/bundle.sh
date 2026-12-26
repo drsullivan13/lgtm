@@ -6,7 +6,7 @@ set -eu
 cd "$(dirname "$0")"
 KIND="$1"
 ID="${2:-com.drsullivan13.lgtm}"
-BUILD="${3:-1}"
+BUILD="${3:-2}"
 export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
 export PATH="$HOME/.cargo/bin:$PATH"
 export IPHONEOS_DEPLOYMENT_TARGET=15.0

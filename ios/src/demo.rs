@@ -6,7 +6,7 @@
 use crate::game::Game;
 use crate::ui::{Act, act};
 use rune::Tx;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::time::Duration;
 
@@ -14,22 +14,38 @@ enum Step {
     Do(Act),
     /// Scrolls until the element with this key shows.
     Show(String),
+    /// Waits this many tenths of a second, for a download or a motion.
+    Wait(u8),
+}
+
+/// `LGTM_DAY=2026-12-27` plays another day.
+pub fn day() -> Option<u32> {
+    static DAY: std::sync::OnceLock<Option<u32>> = std::sync::OnceLock::new();
+    *DAY.get_or_init(|| {
+        let day = std::env::var("LGTM_DAY").ok()?;
+        (crate::dates::FIRST - 400..).take(4000).find(|d| crate::dates::iso(*d) == day)
+    })
 }
 
 type Scene = (&'static str, fn(&mut Game));
 
 thread_local! {
     static STEPS: RefCell<Option<VecDeque<Step>>> = const { RefCell::new(None) };
+    static NEXT: Cell<f64> = const { Cell::new(0.0) };
 }
 
 /// Runs one step, then asks to be woken for the next one.
-pub fn poll(s: &mut Game, _: f64, tx: &mut Tx) -> bool {
+pub fn poll(s: &mut Game, now: f64, tx: &mut Tx) -> bool {
+    // A frame can come sooner than the wake that was asked for. A script also waits for today's puzzle.
+    if now < NEXT.get() || s.motion.busy() || s.got == crate::game::Got::Loading { return false }
     let step = STEPS.with_borrow_mut(|steps| {
         steps.get_or_insert_with(|| std::env::var("LGTM_DEMO").map(|v| parse(&v)).unwrap_or_default()).pop_front()
     });
     let Some(step) = step else { return false };
+    let pause = if let Step::Wait(tenths) = &step { u64::from(*tenths) * 100 } else { 60 };
     step.run(s, tx);
-    tx.wake_after(Duration::from_millis(60));
+    NEXT.set(now + pause as f64 / 1000.0);
+    tx.wake_after(Duration::from_millis(pause));
     true
 }
 
@@ -38,6 +54,7 @@ impl Step {
         match self {
             Step::Do(to) => act(s, to, tx),
             Step::Show(key) => tx.scroll_into_view(key),
+            Step::Wait(_) => {}
         }
     }
 }
@@ -53,7 +70,26 @@ fn parse(script: &str) -> VecDeque<Step> {
             "daily" => Act::PlayDaily,
             "practice" => Act::Practice(n().into()),
             "play" => Act::Play,
-            "today" => Act::TodaysResult,
+            "today" => Act::Result(crate::today()),
+            "done" => Act::Done,
+            "history" => Act::History,
+            "answers" => Act::Answers,
+            "line" => Act::Line(n()),
+            "hold" => Act::Hold(n()),
+            "check" => Act::Try,
+            "send" => Act::Post,
+            "merge" => Act::Judge(true),
+            "block" => Act::Judge(false),
+            "race" => Act::Race,
+            "copy" => Act::Copy,
+            "pick" => {
+                out.extend(arg.bytes().take(3).enumerate().map(|(i, b)| Step::Do(Act::Pick(i, b - b'0'))));
+                continue;
+            }
+            "wait" => {
+                out.push_back(Step::Wait(n()));
+                continue;
+            }
             "turn" => Act::Turn(1),
             "cost" => Act::Cost(n()),
             "agent" => Act::Steer(n()),

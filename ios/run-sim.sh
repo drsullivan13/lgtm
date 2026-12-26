@@ -1,7 +1,7 @@
 #!/bin/sh
 # Builds the app, then installs and opens it in one iPhone simulator.
 #   ios/run-sim.sh <simulator id>       (list them with: xcrun simctl list devices available)
-# Needs Rust with the aarch64-apple-ios-sim target, Blood 0.0.21 and Xcode.
+# Needs Rust with the aarch64-apple-ios-sim target, Blood 0.0.23 and Xcode.
 set -eu
 cd "$(dirname "$0")"
 SIM="$1"

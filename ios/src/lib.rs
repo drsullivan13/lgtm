@@ -2,19 +2,33 @@
 
 #[cfg(debug_assertions)]
 mod demo;
+mod dates;
 mod engine;
 mod game;
 mod lessons;
+mod motion;
+mod net;
+mod puzzle;
+mod shelf;
 #[cfg(test)]
 mod tests;
 mod ui;
 
-use game::{APP_NAME, Game, local_day};
+use game::{APP_NAME, Game};
 use rune::prefs::Prefs;
-use rune::{App, AppSpec, Orientations, StatusBarStyle, SystemChrome};
+use rune::{App, AppSpec, Orientations, StatusBarStyle, SystemChrome, Tx};
 
 /// The folder that holds the saved progress.
 const STORE: &str = "five-lines";
+
+/// Runs at the start of a frame that something asked for.
+fn poll(s: &mut Game, now: f64, tx: &mut Tx) -> bool {
+    #[cfg(debug_assertions)]
+    let played = demo::poll(s, now, tx);
+    #[cfg(not(debug_assertions))]
+    let played = false;
+    ui::tick(s, now, tx) | s.minute(tx) | played
+}
 
 fn app() -> App<Game> {
     let spec = AppSpec {
@@ -23,15 +37,27 @@ fn app() -> App<Game> {
             include_bytes!("../../app/fonts/jetbrains-mono.woff2"),
         ],
         families: ("Gabarito", "JetBrains Mono"),
-        #[cfg(debug_assertions)]
-        poll: Some(demo::poll),
+        poll: Some(poll),
         #[cfg(debug_assertions)]
         scenes: demo::SCENES,
-        ..AppSpec::new(APP_NAME, (402.0, 874.0), || Game::new(Prefs::open(STORE), local_day), ui::view)
+        ..AppSpec::new(APP_NAME, (402.0, 874.0), || unreachable!("`init` below makes the game"), ui::view)
     };
-    App::new(spec)
+    let app = App::new(spec);
+    let handle = app.handle();
+    let fetch = move |day| {
+        let handle = handle.clone();
+        net::puzzle(day, move |answer| handle.update(move |s, _| s.arrived(day, answer)));
+    };
+    app.init(move || Game::new(Prefs::open(STORE), today, Box::new(fetch)))
         .system_chrome(SystemChrome::new().status_bar_style(StatusBarStyle::Dark).orientations(Orientations::PORTRAIT))
         .on_visibility(|s, shows, _| if shows { s.came_back() })
+        .on_network_change(|s, network, _| if network.online { s.came_back() })
+}
+
+fn today() -> u32 {
+    #[cfg(debug_assertions)]
+    if let Some(day) = demo::day() { return day }
+    dates::today()
 }
 
 pub fn start() {

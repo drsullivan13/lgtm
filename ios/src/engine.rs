@@ -5,6 +5,9 @@ mod ffi {
     unsafe extern "C" {
         pub fn fl_mark(g: *const u8, gn: usize, a: *const u8, an: usize, o: *mut u8, on: usize) -> u32;
         pub fn fl_score(build: u32, cost: u32, steer: u32) -> u32;
+        pub fn fl_review_score(find: u32, cost: u32, ask: u32, verdict: u32) -> u32;
+        pub fn fl_near(line: u32, answer: u32) -> u32;
+        pub fn fl_best_streak(days: *const u32, n: usize) -> u32;
         pub fn fl_streak(days: *const u32, n: usize, today: u32) -> u32;
         pub fn fl_pick(history: *const u8, n: usize, count: u32) -> u32;
         pub fn fl_shuffle(seed: u32, out: *mut u8, n: usize);
@@ -32,6 +35,21 @@ pub fn mark(guess: &[u8], answer: &[u8]) -> Vec<u8> {
 
 pub fn score(build: u32, cost: u32, steer: u32) -> u32 {
     checked("fl_score", unsafe { ffi::fl_score(build, cost, steer) })
+}
+
+/// Each round's try counts from 1, and 0 means it wasn't solved.
+pub fn review_score(find: u32, cost: u32, ask: u32, verdict: u32) -> u32 {
+    checked("fl_review_score", unsafe { ffi::fl_review_score(find, cost, ask, verdict) })
+}
+
+/// 2 is the line itself, 1 is within two lines of it, 0 is further away.
+pub fn near(line: u8, answer: u8) -> u8 {
+    checked("fl_near", unsafe { ffi::fl_near(line.into(), answer.into()) }) as u8
+}
+
+/// The longest run of days. `days` must be in ascending order, without repeats.
+pub fn best_streak(days: &[u32]) -> u32 {
+    checked("fl_best_streak", unsafe { ffi::fl_best_streak(days.as_ptr(), days.len()) })
 }
 
 /// `days` must be in ascending order.
@@ -65,6 +83,9 @@ mod tests {
         assert_eq!(mark(&[1, 0, 2, 7, 6], &[0, 1, 2, 3, 4]), [1, 1, 2, 0, 0]);
         assert_eq!((score(1, 1, 1), score(5, 2, 0), score(0, 0, 0)), (100, 30, 0));
         assert_eq!((streak(&[3, 7, 8, 9], 10), streak(&[], 5)), (3, 0));
+        assert_eq!((review_score(1, 1, 1, 1), review_score(4, 2, 3, 0), review_score(0, 0, 0, 0)), (100, 26, 0));
+        assert_eq!([near(4, 4), near(6, 4), near(2, 4), near(7, 4)], [2, 1, 1, 0]);
+        assert_eq!((best_streak(&[1, 2, 5, 6, 7, 9]), best_streak(&[])), (3, 0));
         assert_eq!((pick(&[], 14), pick(&[[0, 40], [1, 80], [2, 90]], 14)), (0, 0));
         let mut tiles = shuffle(42, 8);
         tiles.sort();
