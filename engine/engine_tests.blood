@@ -38,6 +38,27 @@ test "streak counts back from today or yesterday" {
     assert streak(none, 5) == 0
 }
 
+test "a review is worth 100 at best" {
+    assert review_score(1, 1, 1, 1) == 100
+    assert review_score(2, 2, 3, 0) == 42
+    assert review_score(4, 0, 0, 1) == 26
+    assert review_score(0, 0, 0, 0) == 0
+}
+
+test "near is warm within two lines" {
+    assert near(4, 4) == HIT
+    assert near(2, 4) == MOVED
+    assert near(6, 4) == MOVED
+    assert near(7, 4) == MISS
+}
+
+test "best streak finds the longest run" {
+    let days: [u32; 6] = [1u32, 2, 3, 7, 8, 20]
+    assert best_streak(days) == 3
+    let none: [u32; 0] = []
+    assert best_streak(none) == 0
+}
+
 test "pick walks new lessons in order" {
     let none: [u8; 0] = []
     assert pick(none, 14) == 0

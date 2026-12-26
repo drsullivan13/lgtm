@@ -40,6 +40,19 @@ priv fn side(tries: u32) -> u32 {
     if tries == 1 { 20 } else { if tries == 2 { 10 } else { 0 } }
 }
 
+/// Points for reviewing a pull request, out of 100. Tries count from 1; 0 means the round was not solved.
+pub fn review_score(find: u32, cost: u32, ask: u32, verdict: u32) -> u32 {
+    let f: u32 = if find == 1 { 30 } else { if find == 2 { 22 } else { if find == 3 { 14 } else { if find == 4 { 6 } else { 0 } } } }
+    let a: u32 = if ask == 1 { 30 } else { if ask == 2 { 20 } else { if ask == 3 { 10 } else { 0 } } }
+    f + side(cost) + a + side(verdict)
+}
+
+/// How close a tapped line is: 2 for the line itself, 1 within two lines of it, 0 further away.
+pub fn near(line: u32, answer: u32) -> u8 {
+    let gap = if line > answer { line - answer } else { answer - line }
+    if gap == 0 { HIT } else { if gap <= 2 { MOVED } else { MISS } }
+}
+
 /// Consecutive days ending today, or ending yesterday if today has not been played yet.
 /// `days` holds day numbers in ascending order.
 pub fn streak(days: [u32], today: u32) -> u32 {
@@ -64,6 +77,17 @@ pub fn streak(days: [u32], today: u32) -> u32 {
         }
     }
     run
+}
+
+/// The longest run of consecutive days. `days` holds day numbers in ascending order, without repeats.
+pub fn best_streak(days: [u32]) -> u32 {
+    let best: u32 = 0
+    let run: u32 = 0
+    for i in 0..days.len() {
+        run = if i > 0 && days[i] == days[i - 1] + 1 { run + 1 } else { 1 }
+        if run > best { best = run }
+    }
+    best
 }
 
 /// Which lesson comes next. `history` holds (lesson, score) byte pairs, oldest first.
@@ -135,8 +159,17 @@ pub fn fl_mark(guess: [u8], answer: [u8], mut out: [u8]) -> u32 { mark(guess, an
 @export("fl_score")
 pub fn fl_score(build: u32, cost: u32, steer: u32) -> u32 { score(build, cost, steer) }
 
+@export("fl_review_score")
+pub fn fl_review_score(find: u32, cost: u32, ask: u32, verdict: u32) -> u32 { review_score(find, cost, ask, verdict) }
+
+@export("fl_near")
+pub fn fl_near(line: u32, answer: u32) -> u32 { near(line, answer).to_u32() }
+
 @export("fl_streak")
 pub fn fl_streak(days: [u32], today: u32) -> u32 { streak(days, today) }
+
+@export("fl_best_streak")
+pub fn fl_best_streak(days: [u32]) -> u32 { best_streak(days) }
 
 @export("fl_pick")
 pub fn fl_pick(history: [u8], count: u32) -> u32 { pick(history, count) }
@@ -156,7 +189,10 @@ pub fn root(flag: u32) -> u32 {
         let out: [u8; 1] = [0u8]
         let _ = fl_mark(one, one, mut out)
         let _ = fl_score(1, 1, 1)
+        let _ = fl_review_score(1, 1, 1, 1)
+        let _ = fl_near(1, 1)
         let _ = fl_streak(day, 0)
+        let _ = fl_best_streak(day)
         let _ = fl_pick(one, 1)
         fl_shuffle(1, mut out)
         let _ = fl_race(0, 1, 1)

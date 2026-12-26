@@ -1,0 +1,151 @@
+"""Checks every daily puzzle in puzzles/ and writes the ones that pass to app/daily/.
+
+  python3 tools/puzzles.py           check everything and write the files the apps download
+  python3 tools/puzzles.py --status  show how many days are ready
+
+Two kinds of puzzle:
+  build   Put five lines in order. Passes only if exactly one of the 6,720 arrangements works.
+  review  Read an agent's pull request. The tool runs the agent's code, a good version and the
+          agent's second try. The first must be unhealthy, the good one healthy, and the second
+          try must match `ok`. The numbers in the race are measured by running the code.
+"""
+import datetime, itertools, json, random, runpy, sys
+from multiprocessing import Pool
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+ROOT = Path(__file__).resolve().parent.parent
+FIRST = datetime.date(2026, 12, 26)  # Puzzle 1. The apps use the same date, so never change it.
+FILES = sorted((ROOT / "puzzles").glob("20*.py"))
+
+sys.path.insert(0, str(ROOT / "tools"))
+from check_lessons import LESSONS, INF, limit
+
+def works(p, mod, order):
+    src = "\n".join("  " * d + (x if isinstance(x, str) else p["tiles"][order[x]]) for d, x in p["code"])
+    try: code = compile(src, "p", "exec")
+    except SyntaxError: return False
+    env = {"INF": INF, **mod.get("ENV", {})}
+    sys.settrace(limit(20000))
+    try: exec(code, env); return mod["test"](env) is True
+    except Exception: return False
+    finally: sys.settrace(None)
+
+def run(mod, code):
+    env = {"INF": INF, **mod.get("ENV", {})}
+    exec(compile("\n".join(code), "p", "exec"), env)
+    return env
+
+def healthy(mod, code):
+    try: return mod["healthy"](run(mod, code)) is True
+    except Exception: return False
+
+BUILD = {"topic", "title", "hook", "idea", "cue", "viz", "task", "code", "tiles", "no", "cost", "race", "steer"}
+REVIEW = {"kind", "topic", "title", "hook", "idea", "cue", "viz", "pr", "cost", "race", "steer", "fix"}
+PARTS = ("wrong", "change", "proof")
+
+def shape(p):
+    """What's wrong with the way the puzzle is written, if anything."""
+    bad, review = [], p.get("kind") == "review"
+    def need(ok, what):
+        if not ok: bad.append(what)
+    def short(text, most, what): need(0 < len(text) <= most, f"{what} has {len(text)} characters, and {most} is the most")
+    need(set(p) - {"system"} == (REVIEW if review else BUILD), "fields")
+    if bad: return bad
+    short(p["title"], 26, "title"); short(p["topic"], 18, "topic"); short(p["hook"], 60, "hook"); short(p["cue"], 90, "cue")
+    need(len(p["idea"]) == 2, "idea needs two paragraphs")
+    for x in p["idea"]: short(x, 300, "idea")
+    need(3 <= len(p["viz"]) <= 4, "three or four pictures")
+    for f in p["viz"]:
+        need(len(f["c"]) == len(f["m"]) <= 8, f"picture marks: {f['t']}")
+        need(set(f["m"]) <= set(".adg"), "picture marks are . a d g")
+        short(f["t"], 110, "picture text")
+    c, s, r = p["cost"], p["steer"], p["race"]
+    need(len(c["o"]) == len(set(c["o"])) == 4 and 0 <= c["a"] < 4, "four cost options")
+    need(len(r["n"]) == 4 and r["n"] == sorted(r["n"]), "four race sizes")
+    short(c["why"], 220, "cost reason"); short(s["why"], 240, "agent reason"); short(s["tip"], 90, "tip")
+    prose = [p["title"], p["hook"], p["cue"], *p["idea"], c["q"], c["why"], s["why"], s["tip"], *(f["t"] for f in p["viz"])]
+    if review:
+        pr, fix = p["pr"], p["fix"]
+        short(pr["name"], 34, "pull request name"); short(pr["say"], 160, "agent message"); short(fix["say"], 160, "agent's second message")
+        short(pr["q"], 130, "question"); short(pr["why"], 200, "line reason"); short(fix["why"], 260, "verdict reason")
+        need(8 <= len(pr["code"]) <= 13 and len(fix["code"]) <= 13, "8 to 13 lines of code")
+        for x in pr["code"] + fix["code"]: need(len(x) <= 50, f"line is over 50 characters: {x}")
+        need(pr["code"][pr["a"]].strip() and pr["code"].count(pr["code"][pr["a"]]) == 1, "the line to find is unique")
+        for k in PARTS:
+            need(len(s[k]) == len(set(s[k])) == 3, f"three choices for {k}, the right one first")
+            for x in s[k]: short(x, 90, f"choice {x!r}")
+        prose += [pr["name"], pr["say"], pr["q"], pr["why"], fix["say"], fix["why"], *(x for k in PARTS for x in s[k])]
+    else:
+        short(p["task"], 150, "task"); short(s["say"], 160, "agent message")
+        need(len(p["tiles"]) == len(set(p["tiles"])) == 8 and len(p["no"]) == 3, "eight different tiles and three reasons")
+        for x in p["tiles"]: short(x, 50, f"tile {x!r}")
+        for x in p["no"]: short(x, 90, "trap reason")
+        need([x for _, x in p["code"] if not isinstance(x, str)] == [0, 1, 2, 3, 4], "slots 0 to 4 in order")
+        need(("code" in s) != ("o" in s), "the agent round has either code or options")
+        options = s.get("code") or s["o"]
+        need(4 <= len(options) <= 6 and len(options) == len(set(options)) and 0 <= s["a"] < len(options), "four to six agent options")
+        prose += [p["task"], *p["no"], s["say"], s["q"]]
+    prose = " ".join(prose)
+    need("—" not in prose, "no em dashes")
+    need("'" not in prose, "use ’ in prose")
+    return bad
+
+def check(file):
+    try:
+        mod = runpy.run_path(str(file)); p = mod["P"]; r = p["race"]
+        bad = shape(p)
+        if bad: return file.stem, None, bad
+        if p.get("kind") == "review":
+            pr, fix, s = p["pr"], p["fix"], p["steer"]
+            good = mod.get("GOOD", fix["code"])
+            if healthy(mod, pr["code"]): bad.append("the agent's first version is healthy")
+            if not healthy(mod, good): bad.append("the good version isn't healthy")
+            if healthy(mod, fix["code"]) is not fix["ok"]: bad.append(f"the second version doesn't match ok={fix['ok']}")
+            if pr["code"][pr["a"]] in good: bad.append("the line to find is still in the good version")
+            if bad: return file.stem, None, bad
+            # The right choice is written first. Mix them up the same way every time.
+            mix = random.Random(file.stem); parts = []
+            for k in PARTS:
+                o = s.pop(k); right = o[0]; mix.shuffle(o); parts.append({"o": o, "a": o.index(right)})
+            s["parts"] = parts
+        else:
+            p["kind"] = "build"
+            good = [o for o in itertools.permutations(range(8), 5) if works(p, mod, o)]
+            if good != [(0, 1, 2, 3, 4)]: return file.stem, None, [f"{len(good)} arrangements work: " + " | ".join(str([p["tiles"][t] for t in g]) for g in good[:3])]
+        if "work" in mod:
+            r["a"] = [mod["work"](run(mod, pr["code"]), n) for n in r["n"]]; r["b"] = [mod["work"](run(mod, good), n) for n in r["n"]]
+        else: r["a"] = [mod["slow"](n) for n in r["n"]]; r["b"] = [mod["fast"](n) for n in r["n"]]
+        if not all(isinstance(x, int) and x >= 0 for x in r["a"] + r["b"]) or r["a"][-1] < 5 * max(r["b"][-1], 1): return file.stem, None, ["the race should be a clear win for the good way"]
+        return file.stem, p, []
+    except Exception as e: return file.stem, None, [f"{type(e).__name__}: {e}"]
+
+def ready():
+    days = {datetime.date.fromisoformat(f.stem) for f in (ROOT / "app/daily").glob("20*.json")}
+    today = datetime.datetime.now(datetime.timezone.utc).date(); last = today
+    while last in days: last += datetime.timedelta(1)
+    print(f"{(last - today).days} days ready from {today} (UTC). The next day without a puzzle is {last}.")
+
+def main():
+    if "--status" in sys.argv: return ready()
+    failed, titles, spots = 0, {l["title"].lower(): "a lesson" for l in LESSONS}, []
+    with Pool() as pool: results = pool.map(check, FILES, chunksize=1)
+    for i, (day, p, bad) in enumerate(results):
+        n = (datetime.date.fromisoformat(day) - FIRST).days + 1
+        if i + 1 != n: bad = bad + [f"should be puzzle {n}, but it's file {i + 1}. A day is missing"]
+        if p and p["title"].lower() in titles: bad = bad + [f"same title as {titles[p['title'].lower()]}"]
+        print("ok  " if not bad else "FAIL", day, p["title"] if p else "", *bad, sep="  ")
+        failed += bool(bad)
+        if bad: continue
+        titles[p["title"].lower()] = day; spots.append(p["cost"]["a"])
+        out = json.dumps({"v": 1, "n": n, "date": day, **p}, ensure_ascii=False, separators=(",", ":")) + "\n"
+        file = ROOT / f"app/daily/{day}.json"
+        today = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
+        if file.exists() and file.read_text() != out and day <= today and "--fix-past" not in sys.argv:
+            print("FAIL", day, " people have already played this one. Use --fix-past to correct a mistake in it"); failed += 1; continue
+        file.write_text(out)
+    print("Cost answers, first to fourth:", [spots.count(k) for k in range(4)])
+    ready()
+    sys.exit(failed > 0)
+
+if __name__ == "__main__": main()

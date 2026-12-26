@@ -1,101 +1,240 @@
 import { UNITS, LESSONS } from './lessons.js';
 import * as engine from './engine.js';
 
-const NAME = 'LGTM', KEY = 'five-lines.v1', ANSWER = [0, 1, 2, 3, 4], TRIES = 5, MARK = ['×', '↕', '✓'], SHARE = ['🪤', '🟨', '🟩'];
+const NAME = 'LGTM', KEY = 'five-lines.v1', SHELF = 'lgtm.puzzles', LINK = '';
+const ANSWER = [0, 1, 2, 3, 4], MARK = ['×', '↕', '✓'], SHARE = ['🪤', '🟨', '🟩'], HEAT = ['⬛', '🟨', '🟩'];
 const app = document.getElementById('app'), say = t => { document.getElementById('say').textContent = t; };
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const num = n => n.toLocaleString('en-US');
+const days = n => n === 1 ? '1 day' : `${n} days`;
+const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+const wait = ms => new Promise(r => setTimeout(r, ms));
+const buzz = ms => { try { navigator.vibrate?.(ms); } catch { /* No haptics here. */ } };
+
+// Days are whole numbers in the player's own time zone. Puzzle 1 was on December 26, 2026, in every app.
 const dayOf = d => Math.floor(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 864e5);
 const today = () => dayOf(new Date());
+const FIRST = Date.UTC(2026, 11, 26) / 864e5;
+const no = day => day - FIRST + 1;
+const iso = day => new Date(day * 864e5).toISOString().slice(0, 10);
+const date = (day, how) => new Date(day * 864e5).toLocaleDateString('en-US', { timeZone: 'UTC', ...how });
 
-// Saved on this device: `log` has one entry per day played, and `daily` is today's puzzle in progress.
-let S = { log: [], daily: null };
+// Saved on this device: `log` has one entry per day played, `daily` is today's puzzle in progress,
+// and `runs` holds the score of each practice run.
+let S = { log: [], daily: null, runs: [] };
 try { const saved = JSON.parse(localStorage.getItem(KEY)); if (Array.isArray(saved?.log)) S = saved; } catch { /* Play without saving. */ }
-const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch { /* Play without saving. */ } };
+if (!S.runs) S = { log: S.log, daily: null, runs: S.log.map(e => [e.id, e.score]) };
+const keep = (key, value) => { try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* Play without saving. */ } };
+const save = () => keep(KEY, S);
 
-// The puzzle on screen: either S.daily or a practice run, which isn't saved.
-let cur = null;
-let view = 'home', frame = 0, just = false, shownDay = today();
-const playedToday = () => S.log.find(e => e.day === today());
-const nextId = () => engine.pick(S.log.map(e => [e.id, e.score]), LESSONS.length);
-const streak = () => engine.streak([...new Set(S.log.map(e => e.day))].sort((a, b) => a - b), today());
-const best = id => Math.max(-1, ...S.log.filter(e => e.id === id).map(e => e.score));
-const days = n => n === 1 ? '1 day' : `${n} days`;
+// Puzzles that were downloaded, by day. A played puzzle stays, so the history can show it.
+let shelf = {};
+try { shelf = JSON.parse(localStorage.getItem(SHELF)) ?? {}; } catch { /* Download them again. */ }
 
-function begin(id, practice) {
-  const day = today(), c = practice ? cur : S.daily;
-  if (c && c.id === id && c.practice === practice && c.day === day) { cur = c; return; }
-  const seed = id * 101 + day;
-  cur = { id, day, practice, stage: 0, slots: [null, null, null, null, null], next: 0, tries: [], cost: [], steer: [],
-    bank: engine.shuffle(seed, 8), opts: engine.shuffle(seed + 7, 4) };
+/** Gets the puzzle for a day: 'ready', 'offline', or 'update' when the app is too old for it. */
+async function load(day) {
+  if (shelf[day]) return 'ready';
+  let p;
+  try {
+    const r = await fetch(`daily/${iso(day)}.json`, { cache: 'no-cache' });
+    if (r.ok) p = await r.json();
+    else if (r.status !== 404) return 'offline';
+  } catch { return 'offline'; }
+  // If a day was missed, everyone gets the same lesson from the library.
+  if (!p) { const i = no(day) % LESSONS.length, l = LESSONS[(i + LESSONS.length) % LESSONS.length]; p = { ...l, v: 1, kind: 'build', topic: UNITS[l.unit], race: tabled(LESSONS.indexOf(l)), spare: true }; }
+  if (p.v !== 1 || !KINDS[p.kind]) return 'update';
+  if (p.spare && day !== today()) return 'offline';
+  shelf[day] = p; keep(SHELF, shelf);
+  return 'ready';
+}
+const tabled = id => { const r = LESSONS[id].race; return { ...r, a: r.n.map(n => engine.race(id, n, false)), b: r.n.map(n => engine.race(id, n, true)) }; };
+/** Downloads the next few mornings, so they also work without a connection. */
+const stock = async () => { for (let d = 1; d <= 3; d++) if (await load(today() + d) !== 'ready') return; };
+
+let cur = null;   // The puzzle on screen: either S.daily or a practice run, which isn't saved.
+let view = 'home', frame = 0, shownDay = today(), got = 'loading', month = null, busy = false, held = null;
+
+const entry = day => S.log.find(e => e.day === day);
+const content = c => c.practice || c.id !== undefined ? { ...LESSONS[c.id], kind: 'build', topic: UNITS[LESSONS[c.id].unit], race: tabled(c.id) } : shelf[c.day];
+const allDays = () => [...new Set(S.log.map(e => e.day))].sort((a, b) => a - b);
+const streak = () => engine.streak(allDays(), today());
+const best = id => Math.max(-1, ...S.runs.filter(r => r[0] === id).map(r => r[1]));
+const nextId = () => engine.pick(S.runs.slice(-100), LESSONS.length);
+
+function begin(id) {
+  const day = today(), practice = id !== undefined;
+  if (!practice && S.daily?.day === day) { cur = S.daily; return; }
+  const seed = practice ? id * 101 + day : no(day) * 101;
+  cur = { day, practice, stage: 0, cost: [] };
+  if (practice) cur.id = id;
+  if (content(cur).kind === 'review') Object.assign(cur, { find: [], sends: [], pick: [null, null, null], verdict: null });
+  else Object.assign(cur, { slots: [null, null, null, null, null], next: 0, tries: [], steer: [], bank: engine.shuffle(seed, 8), opts: engine.shuffle(seed + 7, 4) });
   if (!practice) { S.daily = cur; save(); }
 }
+const started = c => c && (c.stage > 0 || c.tries?.length > 0 || c.find?.length > 0 || c.slots?.some(x => x !== null));
 
 // What each round came to: the try it was solved on, or 0.
-const buildTry = c => c.tries.findIndex(t => t.every((x, i) => x === i)) + 1;
-const pickTry = (picks, a) => picks.indexOf(a) + 1;
-const over = (c, l) => [buildTry(c) > 0 || c.tries.length === TRIES,
-  pickTry(c.cost, l.cost.a) > 0 || c.cost.length === 2, pickTry(c.steer, l.steer.a) > 0 || c.steer.length === 2];
+const at = (picks, a) => picks.indexOf(a) + 1;
+const same = (a, b) => a.every((x, i) => x === b[i]);
+const right = p => p.steer.parts.map(x => x.a);
+const buildTry = c => c.tries.findIndex(t => same(t, ANSWER)) + 1;
 const marks = c => c.tries.map(t => engine.mark(t, ANSWER));
-const points = (c, l) => engine.score(buildTry(c), pickTry(c.cost, l.cost.a), pickTry(c.steer, l.steer.a));
 
-const squares = (m, fresh) => `<span class="row" role="img" aria-label="${m.map(x => ['not used', 'other slot', 'right'][x]).join(', ')}">${m.map((x, k) => `<span class="sq m${x} ${fresh ? 'just' : ''}" style="--k:${k}">${MARK[x]}</span>`).join('')}</span>`;
-const pickMarks = (picks, a) => picks.map(p => p === a ? 2 : 0);
+// Each kind of puzzle: its rounds, and how it scores.
+const KINDS = {
+  build: {
+    rounds: [build, cost, steer], names: ['Build it', 'Price it', 'Check your agent'],
+    solved: (c, p) => [buildTry(c), at(c.cost, p.cost.a), at(c.steer, p.steer.a)],
+    tries: [5, 2, 2], used: c => [c.tries.length, c.cost.length, c.steer.length],
+    score: s => engine.score(...s),
+  },
+  review: {
+    rounds: [find, cost, comment, verdict], names: ['Find it', 'Price it', 'Tell your agent', 'Merge it?'],
+    solved: (c, p) => [at(c.find, p.pr.a), at(c.cost, p.cost.a), c.sends.findIndex(s => same(s, right(p))) + 1, c.verdict === p.fix.ok ? 1 : 0],
+    tries: [4, 2, 3, 1], used: c => [c.find.length, c.cost.length, c.sends.length, c.verdict === null ? 0 : 1],
+    score: s => engine.reviewScore(...s),
+  },
+};
+const solved = (c, p) => KINDS[p.kind].solved(c, p);
+const over = (c, p, i = c.stage) => solved(c, p)[i] > 0 || KINDS[p.kind].used(c)[i] >= KINDS[p.kind].tries[i];
+const points = (c, p) => KINDS[p.kind].score(solved(c, p));
 
 // The sun: a disc cut into five lines. `lit` of them are filled.
 const SUN = [[0, 30], [36, 26], [68, 22], [96, 17], [119, 11]];
-const sun = lit => `<svg class="sun" viewBox="0 0 260 132" aria-hidden="true"><defs><clipPath id="disc"><circle cx="130" cy="130" r="130"/></clipPath></defs><g clip-path="url(#disc)">${SUN.map(([y, h], i) => `<rect x="0" y="${y}" width="260" height="${h}" fill="#ff5a36" opacity="${5 - i <= lit ? 1 : .28}"/>`).join('')}</g></svg>`;
+const sun = (lit, extra = '') => `<svg class="sun ${extra}" viewBox="0 0 260 132" aria-hidden="true"><defs><clipPath id="disc"><circle cx="130" cy="130" r="130"/></clipPath></defs><g clip-path="url(#disc)">${SUN.map(([y, h], i) => `<rect style="--k:${4 - i}" class="${5 - i <= lit ? 'lit' : ''}" x="0" y="${y}" width="260" height="${h}"/>`).join('')}</g></svg>`;
+const litFor = score => Math.max(1, Math.round(score / 20));
 
-const bar = (title, on) => `<div class="bar"><div class="wrap"><button class="shut" data-do="home" aria-label="Close"><svg width="20" height="20" viewBox="0 0 20 20" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M3 3l14 14M17 3L3 17"/></svg></button><b>${title}</b>${on ? `<span class="steps" aria-hidden="true">${[1, 2, 3].map(i => `<i class="${i <= on ? 'on' : ''}"></i>`).join('')}</span>` : ''}</div></div>`;
+const bar = (title, c, p) => `<div class="bar"><div class="wrap"><button class="shut" data-do="home" aria-label="Close"><svg width="20" height="20" viewBox="0 0 20 20" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M3 3l14 14M17 3L3 17"/></svg></button><b>${title}</b>${c ? `<span class="steps" aria-hidden="true">${KINDS[p.kind].rounds.map((_, i) => `<i class="${i <= c.stage ? 'on' : ''}"></i>`).join('')}</span>` : ''}</div></div>`;
 const dock = (label, act, off) => `<div class="dock"><div class="wrap"><button class="btn" data-do="${act}" ${off ? 'disabled' : ''}>${label}</button></div></div>`;
+const squares = (m, signs = MARK) => `<span class="row" role="img" aria-label="${m.map(x => ['no', 'close', 'right'][x]).join(', ')}">${m.map((x, k) => `<span class="sq m${x}" style="--k:${k}">${signs[x]}</span>`).join('')}</span>`;
+const bars = b => `<span class="bars" aria-hidden="true">${[5, 4, 3, 2, 1].map(k => `<i class="${b >= 0 && k <= litFor(b) ? 'on' : ''}"></i>`).join('')}</span>`;
+const until = () => { const n = new Date(), m = Math.ceil((new Date(n.getFullYear(), n.getMonth(), n.getDate() + 1) - n) / 6e4); return `${Math.floor(m / 60)} h ${m % 60} min`; };
 
 const views = {
   home() {
-    const done = playedToday(), id = done ? done.id : nextId(), l = LESSONS[id], c = S.daily;
-    const mid = !done && c && c.id === id && c.day === today() && (c.tries.length > 0 || c.slots.some(x => x !== null));
-    const again = !done && best(id) >= 0, run = streak(), learned = LESSONS.filter((_, i) => best(i) >= 0).length;
-    const tips = LESSONS.filter((_, i) => best(i) >= 0).map(x => x.steer.tip);
-    const upNext = done && LESSONS[nextId()];
-    const lit = done ? 5 : mid ? Math.min(4, c.stage + 1) : 0;
-    return `<header class="hero"><div class="wrap top"><span>${NAME}</span><span>${run ? `${days(run)} in a row` : 'Day one'}</span></div>
-      ${sun(lit)}<div class="talk"><div class="wrap"><span class="when">${done ? 'Done for today' : again ? 'Today’s review' : 'Today’s puzzle'}</span>
-      <h1 tabindex="-1">${l.title}</h1>
-      <p>${done ? `You scored ${done.score}. ${best(LESSONS.indexOf(upNext)) >= 0 ? 'Tomorrow you review' : 'Next up tomorrow:'} ${upNext.title.replace(/[^?]$/, '$&.')}` : l.hook}</p>
-      <div class="go">${done ? '<button class="btn" data-do="result">See your result</button>'
-        : mid ? '<button class="btn" data-do="daily">Continue the puzzle</button><button class="btn line" data-do="lesson">Read the lesson</button>'
-        : '<button class="btn" data-do="lesson">Read the lesson first</button><button class="btn line" data-do="daily">Jump right in</button>'}</div></div></div></header>
-    <section><div class="wrap"><h2>Your path</h2><p class="soft">${learned} of ${LESSONS.length} learned. Open any of them to practice. Practice doesn’t change your streak or score.</p>
+    const day = today(), done = entry(day), c = S.daily, p = shelf[day], mid = !done && c?.day === day && started(c), run = streak();
+    const learned = LESSONS.filter((_, i) => best(i) >= 0).length, up = nextId();
+    const tips = [...S.log.map(e => e.id === undefined ? shelf[e.day]?.steer.tip : LESSONS[e.id].steer.tip).reverse(), ...LESSONS.filter((_, i) => best(i) >= 0).map(x => x.steer.tip)];
+    const habits = [...new Set(tips.filter(Boolean))];
+    const lit = done ? litFor(done.score) : mid ? Math.min(4, c.stage + 1) : 0;
+    const talk = done ? `<h1 tabindex="-1">${done.score} out of 100</h1><p>${verdictFor(done.score)}. Puzzle ${no(day) + 1} arrives in <span id="until">${until()}</span>.</p>
+        <div class="go"><button class="btn" data-do="result" data-v="${day}">See and share your result</button></div>`
+      : got !== 'ready' ? `<h1 tabindex="-1">${{ loading: 'One moment', offline: 'No puzzle yet', update: 'Time to update' }[got]}</h1><p>${{ loading: 'Getting today’s puzzle.', offline: 'Today’s puzzle didn’t load. Check your connection and try again. The lessons below work offline.', update: `Today’s puzzle needs a newer ${NAME}. Update it, then come back.` }[got]}</p>${got === 'offline' ? '<div class="go"><button class="btn" data-do="again">Try again</button></div>' : ''}`
+      : `<h1 tabindex="-1">${esc(p.title)}</h1><p>${esc(p.hook)}</p><div class="go">${mid
+        ? '<button class="btn" data-do="daily">Continue</button><button class="btn line" data-do="lesson">Read the lesson</button>'
+        : `<button class="btn" data-do="daily">${p.kind === 'review' ? 'Start the review' : 'Start building'}</button><button class="btn line" data-do="lesson">Read the lesson first</button>`}</div>`;
+    return `<header class="hero"><div class="wrap top"><span>${NAME} #${no(day)}</span><span>${run ? `${days(run)} in a row` : date(day, { weekday: 'long', month: 'long', day: 'numeric' })}</span></div>
+      ${sun(lit, view === 'home' ? '' : 'rise')}<div class="talk"><div class="wrap">${talk}</div></div></header>
+    ${S.log.length ? `<section><div class="wrap"><div class="head"><h2>Your last seven days</h2><button class="more" data-do="history">History</button></div>
+      <div class="week">${Array.from({ length: 7 }, (_, i) => cell(day - 6 + i, date(day - 6 + i, { weekday: 'narrow' }))).join('')}</div></div></section>` : ''}
+    <section><div class="wrap"><h2>The library</h2><p class="soft">${learned} of ${LESSONS.length} lessons done. Play these as often as you like. They don’t change your daily score.</p>
       ${UNITS.map((u, i) => `<div class="unit"><h3>${u}</h3><ol>${LESSONS.map((x, j) => {
         if (x.unit !== i) return '';
-        const b = best(j), on = b < 0 ? 0 : Math.max(1, Math.round(b / 20));
-        return `<li><button data-do="practice" data-v="${j}"><span class="bars" aria-hidden="true">${[5, 4, 3, 2, 1].map(k => `<i class="${k <= on ? 'on' : ''}"></i>`).join('')}</span><span class="name ${b < 0 ? 'new' : ''}">${x.title}</span><span class="soft">${b >= 0 ? `Best ${b}` : x.system ? 'System design' : ''}</span></button></li>`;
+        const b = best(j);
+        return `<li><button data-do="practice" data-v="${j}">${bars(b)}<span class="name ${b < 0 ? 'new' : ''}">${x.title}</span><span class="soft">${j === up ? (b >= 0 ? `Try again, best ${b}` : 'Next for you') : b >= 0 ? `Best ${b}` : x.system ? 'System design' : ''}</span></button></li>`;
       }).join('')}</ol></div>`).join('')}</div></section>
-    <section><div class="wrap"><h2>Working with your agent</h2><p class="soft">${tips.length ? 'One habit from each lesson you finish.' : 'Each lesson you finish adds one habit here.'}</p>
-      ${tips.length ? `<ul class="tips">${tips.map(t => `<li>${t}</li>`).join('')}</ul>` : ''}</div></section>
-    <div class="wrap foot soft">Your progress is saved on this device only.</div>`;
+    <section><div class="wrap"><h2>Working with your agent</h2><p class="soft">${habits.length ? 'One habit from each puzzle you finish.' : 'Each puzzle you finish adds one habit here.'}</p>
+      ${habits.length ? `<ul class="tips">${habits.slice(0, 6).map(t => `<li>${esc(t)}</li>`).join('')}</ul>` : ''}</div></section>
+    <div class="wrap foot soft">Your scores are saved on this device only.</div>`;
+  },
+
+  history() {
+    const all = S.log.filter(e => e.day >= FIRST), mean = all.length ? Math.round(all.reduce((t, e) => t + e.score, 0) / all.length) : 0;
+    const now = new Date(today() * 864e5); month ??= now.getUTCFullYear() * 12 + now.getUTCMonth();
+    const y = Math.floor(month / 12), m = month % 12, from = Date.UTC(y, m, 1) / 864e5, len = new Date(Date.UTC(y, m + 1, 0)).getUTCDate(), pad = new Date(from * 864e5).getUTCDay();
+    const steps = [[100, 100, '100'], [80, 99, '80s and 90s'], [60, 79, '60s and 70s'], [40, 59, '40s and 50s'], [0, 39, 'Under 40']].map(([lo, hi, name]) => [name, all.filter(e => e.score >= lo && e.score <= hi).length]);
+    const most = Math.max(1, ...steps.map(s => s[1]));
+    return `${bar('History')}<div class="wrap page"><h1 tabindex="-1" class="ask">${all.length ? `${all.length === 1 ? 'One puzzle' : `${all.length} puzzles`} played` : 'Nothing here yet'}</h1>
+      <dl class="stats"><div><dd>${mean}</dd><dt>Average</dt></div><div><dd>${streak()}</dd><dt>Streak</dt></div><div><dd>${S.log.length ? engine.bestStreak(allDays()) : 0}</dd><dt>Best streak</dt></div></dl>
+      <div class="cal"><div class="turn"><button data-do="month" data-v="-1" ${from <= FIRST ? 'disabled' : ''}>Earlier</button><b>${date(from, { month: 'long', year: 'numeric' })}</b><button data-do="month" data-v="1" ${from + len > today() ? 'disabled' : ''}>Later</button></div>
+        <div class="grid">${['S', 'M', 'T', 'W', 'T', 'F', 'S'].map(d => `<span class="soft" aria-hidden="true">${d}</span>`).join('')}${'<span></span>'.repeat(pad)}${Array.from({ length: len }, (_, i) => cell(from + i, i + 1)).join('')}</div></div>
+      <h2>Your scores</h2><div class="spread">${steps.map(([name, n]) => `<div><span>${name}</span><i style="--w:${n / most}"></i><b>${n}</b></div>`).join('')}</div>
+      <p class="soft">Tap a day to see your result and the answers. Each puzzle can be played once, on its own day.</p></div>`;
   },
 
   lesson() {
-    const l = LESSONS[cur.id], f = l.viz[frame], n = f.g || f.c.length;
-    return `${bar(UNITS[l.unit])}<div class="wrap page"><h1 tabindex="-1">${l.title}</h1><p>${l.idea[0]}</p>
-      <div class="pic"><div class="cells ${f.tree ? 'tree' : ''}" style="--n:${n};--w:${n > 4 ? 62 : f.g ? 58 : 96}px">${f.c.map((x, i) => `<div class="cell ${f.m[i] === '#' ? 'x' : f.m[i]}"><b>${esc(x)}</b>${f.p || l.viz.some(v => v.p) ? `<small>${esc(f.p?.[i] ?? '')}</small>` : ''}</div>`).join('')}</div>
-      <p>${esc(f.t)}</p><div class="turn"><button data-do="frame" data-v="-1" ${frame ? '' : 'disabled'}>Back</button><span class="soft">${frame + 1} of ${l.viz.length}</span><button data-do="frame" data-v="1" ${frame < l.viz.length - 1 ? '' : 'disabled'}>Next</button></div></div>
-      <p>${l.idea[1]}</p><p><b>Reach for it when</b> ${l.cue}.</p></div>${dock(cur.tries.length ? 'Back to the puzzle' : 'Start the puzzle', 'play')}`;
+    const p = content(cur), f = p.viz[frame], n = f.g || f.c.length;
+    return `${bar(esc(p.topic))}<div class="wrap page"><h1 tabindex="-1">${esc(p.title)}</h1><p>${esc(p.idea[0])}</p>
+      <div class="pic"><div class="cells ${f.tree ? 'tree' : ''}" style="--n:${n};--w:${n > 4 ? 62 : f.g ? 58 : 96}px">${f.c.map((x, i) => `<div class="cell ${f.m[i] === '#' ? 'x' : f.m[i]}"><b>${esc(x)}</b>${p.viz.some(v => v.p) ? `<small>${esc(f.p?.[i] ?? '')}</small>` : ''}</div>`).join('')}</div>
+      <p>${esc(f.t)}</p><div class="turn"><button data-do="frame" data-v="-1" ${frame ? '' : 'disabled'}>Back</button><span class="soft">${frame + 1} of ${p.viz.length}</span><button data-do="frame" data-v="1" ${frame < p.viz.length - 1 ? '' : 'disabled'}>Next</button></div></div>
+      <p>${esc(p.idea[1])}</p><p><b>${p.kind === 'review' ? 'Look for it when' : 'Reach for it when'}</b> ${esc(p.cue)}.</p></div>${dock(started(cur) ? 'Back to the puzzle' : 'Start the puzzle', 'play')}`;
   },
 
-  play() { return [build, cost, steer][cur.stage](cur, LESSONS[cur.id]); },
+  play() { const p = content(cur); return KINDS[p.kind].rounds[cur.stage](cur, p); },
 
   result() {
-    const c = cur, l = LESSONS[c.id], total = points(c, l), run = streak();
-    return `${bar(c.practice ? 'Practice result' : 'Today’s result')}<div class="total"><div class="wrap"><h1 tabindex="-1">${l.title}</h1><div class="big">${total}</div><p>out of 100${c.practice ? '. Practice isn’t saved.' : run > 1 ? `, and ${days(run)} in a row` : ''}</p></div></div>
-      <div class="wrap page"><div class="share"><p>${esc(shareText())}</p><button class="btn" data-do="copy">Copy and send to a friend</button></div>
-      <div class="note tip"><h2>Take this to your agent</h2><p>${l.steer.tip}</p></div>
-      <button class="btn line" data-do="home">Done</button></div>`;
+    const c = cur, p = content(c), total = points(c, p), run = streak(), now = c.day === today();
+    const title = c.practice ? 'Practice result' : c.day < FIRST ? 'Before puzzle 1' : `${NAME} #${no(c.day)}`;
+    return `${bar(title)}<div class="total"><div class="wrap">${sun(litFor(total), 'rise')}<div class="big" data-count="${total}">${total}</div><h1 tabindex="-1">${verdictFor(total)}</h1>
+      <p>${esc(p.title)}${c.practice ? '. Practice doesn’t change your streak.' : now && run > 1 ? `, and ${days(run)} in a row` : ''}</p></div></div>
+      <div class="wrap page"><div class="share"><p>${esc(shareText())}</p><div class="go">${navigator.share ? '<button class="btn" data-do="send">Share</button>' : ''}<button class="btn ${navigator.share ? 'line' : ''}" data-do="copy">Copy</button></div></div>
+      <div class="note tip"><h2>Take this to your agent</h2><p>${esc(p.steer.tip)}</p></div>
+      <details class="note"><summary>See the answers</summary>${answers(p)}</details>
+      ${!c.practice && now ? `<p class="soft">Puzzle ${no(c.day) + 1} arrives in ${until()}.</p>` : ''}
+      <button class="btn line" data-do="${held ?? 'home'}">Done</button></div>`;
   },
 };
 
+function cell(day, label) {
+  const e = entry(day), d = date(day, { month: 'long', day: 'numeric' }), cls = day === today() ? 'now' : '';
+  if (!e) return `<span class="day ${cls} ${day > today() ? 'later' : ''}" aria-label="${d}, ${day > today() ? 'not here yet' : 'not played'}"><small>${label}</small></span>`;
+  const known = e.id !== undefined || shelf[day];
+  return `<button class="day s${Math.min(4, Math.floor(e.score / 20))} ${cls}" data-do="result" data-v="${day}" ${known ? '' : 'disabled'} aria-label="${d}, scored ${e.score}"><small>${label}</small><b>${e.score}</b></button>`;
+}
+
+const plain = (lines, hot = -1, cls = '') => `<div class="code small">${lines.map((x, i) => `<pre class="${i === hot ? cls : ''}">${esc(x) || ' '}</pre>`).join('')}</div>`;
+const built = p => p.code.map(([d, x]) => '  '.repeat(d) + (typeof x === 'number' ? p.tiles[x] : x));
+
+function answers(p) {
+  const review = p.kind === 'review';
+  return `${review ? `${plain(p.pr.code, p.pr.a, 'hot')}<p>${esc(p.pr.why)}</p>` : plain(built(p))}
+    <h3>${esc(p.cost.q)}</h3><p><b>${esc(p.cost.o[p.cost.a])}.</b> ${esc(p.cost.why)}</p>
+    ${review ? `<h3>What to tell your agent</h3><p>${p.steer.parts.map(x => esc(x.o[x.a])).join(' ')}</p><h3>The second version</h3>${plain(p.fix.code)}<p><b>${p.fix.ok ? 'Merge it.' : 'Don’t merge it yet.'}</b> ${esc(p.fix.why)}</p>`
+      : `<h3>${esc(p.steer.q)}</h3><p>${p.steer.code ? `<code>${esc(p.steer.code[p.steer.a].trim())}</code>` : esc(p.steer.o[p.steer.a])}</p><p>${esc(p.steer.why)}</p>`}`;
+}
+
+// Review, round 1: tap the line that will hurt.
+function find(c, p) {
+  const { pr } = p, done = over(c, p), won = c.find.includes(pr.a), left = 4 - c.find.length;
+  return `${bar('Find it', c, p)}<div class="wrap page"><div class="msg"><h3>Your agent opened a pull request</h3><h2>${esc(pr.name)}</h2><p>${esc(pr.say)}</p></div>
+    <h1 tabindex="-1" class="ask">${esc(pr.q)}</h1>
+    <div class="diff" role="group" aria-label="The code">${pr.code.map((x, i) => {
+      const heat = c.find.includes(i) ? engine.near(i, pr.a) : done && i === pr.a ? 3 : -1;
+      return x ? `<button data-do="line" data-v="${i}" class="${heat >= 0 ? `h${heat}` : ''}" ${done || heat >= 0 ? 'disabled' : ''}><i>${i + 1}</i><code style="--in:${x.search(/\S/)}">${esc(x.trim())}</code>${heat === 1 ? '<small>Close</small>' : heat === 0 ? '<small>Cold</small>' : ''}</button>` : '<div class="gap"></div>';
+    }).join('')}</div>
+    ${done ? `<div class="note"><h2>${won ? ['Spotted it at first glance', 'Got it on the second look', 'Third time’s the charm', 'Found it just in time'][c.find.length - 1] : 'It slipped past you'}</h2><p>${esc(pr.why)}</p></div>`
+      : `<p class="soft">${c.find.length ? `${left === 1 ? 'Last try' : `${left} tries left`}. “Close” means within two lines.` : 'Tap a line. You have four tries.'}</p>`}
+    </div>${done ? dock('Next: what does it cost?', 'stage') : ''}`;
+}
+
+// Review, round 3: put together the comment that gets it fixed.
+const PARTS = ['Say what’s wrong', 'Say what to change', 'Ask for proof'];
+function comment(c, p) {
+  const { parts, why } = p.steer, done = over(c, p), last = c.sends.at(-1), left = 3 - c.sends.length;
+  if (done) return `${bar('Tell your agent', c, p)}<div class="wrap page"><h1 tabindex="-1" class="ask">${['A perfect review comment', 'Second draft, much clearer', 'Third draft, but it lands'][c.sends.length - 1]}</h1>
+    <div class="msg mine"><h3>You</h3>${parts.map(x => `<p>${esc(x.o[x.a])}</p>`).join('')}</div>
+    <div class="tries">${c.sends.map(s => squares(s.map((x, i) => x === parts[i].a ? 2 : 0))).join('')}</div>
+    <div class="note"><h2>Why it works</h2><p>${esc(why)}</p></div></div>${dock('Next: read the reply', 'stage')}`;
+  return `${bar('Tell your agent', c, p)}<div class="wrap page"><h1 tabindex="-1" class="ask">Write the comment that gets it fixed</h1>
+    <p class="soft">${last ? `${last.filter((x, i) => x === parts[i].a).length} of 3 right. ${left === 1 ? 'Last try.' : 'Two tries left.'}` : 'Pick one from each. You have three tries.'}</p>
+    ${parts.map((x, i) => { const hit = c.sends.some(s => s[i] === x.a); return `<fieldset class="part"><legend>${PARTS[i]}</legend>${x.o.map((o, j) => {
+      const out = !hit && c.sends.some(s => s[i] === j) || hit && j !== x.a;
+      return `<button class="opt ${hit && j === x.a ? 'yes' : out ? 'no' : c.pick[i] === j ? 'on' : ''}" data-do="pick" data-v="${i * 3 + j}" aria-pressed="${c.pick[i] === j}" ${hit || out ? 'disabled' : ''}><span>${esc(o)}</span>${hit && j === x.a ? '✓' : out && !hit ? '×' : ''}</button>`;
+    }).join('')}</fieldset>`; }).join('')}</div>${dock('Send to your agent', 'post', c.pick.some(x => x === null))}`;
+}
+
+// Review, round 4: the agent tries again. One tap decides.
+function verdict(c, p) {
+  const { fix } = p, done = over(c, p), won = c.verdict === fix.ok;
+  return `${bar('Merge it?', c, p)}<div class="wrap page"><div class="msg"><h3>Your agent replied</h3><p>${esc(fix.say)}</p></div>
+    <div class="stamped ${done ? 'done' : ''}">${plain(fix.code)}${done ? `<b class="stamp ${c.verdict ? 'ok' : 'nope'}">${c.verdict ? NAME : 'Not yet'}</b>` : ''}</div>
+    ${done ? `<div class="note" aria-live="polite"><h2 tabindex="-1">${won ? (fix.ok ? 'Good call. Ship it' : 'Good thing you looked twice') : fix.ok ? 'This one was ready' : 'That just went to production'}</h2><p>${esc(fix.why)}</p></div>`
+      : '<h1 tabindex="-1" class="ask">Is it ready to merge?</h1><p class="soft">You get one shot. Agents can fix one thing and break another.</p>'}
+    </div>${done ? dock('See your score', 'stage') : `<div class="dock"><div class="wrap two"><button class="btn line" data-do="judge" data-v="0">Not yet</button><button class="btn go-green" data-do="judge" data-v="1">👍 ${NAME}</button></div></div>`}`;
+}
+
 function build(c, l) {
-  const done = over(c, l)[0], won = buildTry(c) > 0, ms = marks(c), left = TRIES - c.tries.length;
+  const done = over(c, l), won = buildTry(c) > 0, ms = marks(c), left = 5 - c.tries.length;
   const locked = ANSWER.map(i => c.tries.some(t => t[i] === i));
   const note = {};
   c.tries.forEach((t, r) => t.forEach((x, i) => {
@@ -104,113 +243,215 @@ function build(c, l) {
   }));
   const slot = (i, d) => {
     const x = done ? i : c.slots[i], hit = locked[i];
-    if (done || hit) return `<div class="slot ${hit ? 'hit' : 'told'} ${just && c.tries.at(-1)[i] === i ? 'just' : ''}" style="--d:${d};--k:${i}"><i>${hit ? '✓' : i + 1}</i>${esc(l.tiles[i])}</div>`;
-    return `<button style="--d:${d}" class="slot ${x === null ? '' : 'full'} ${i === c.next ? 'next' : ''}" data-do="slot" data-v="${i}" aria-label="Slot ${i + 1}, ${x === null ? 'empty' : esc(l.tiles[x])}"><i>${i + 1}</i>${x === null ? '' : esc(l.tiles[x])}</button>`;
+    if (done || hit) return `<div class="slot ${hit ? 'hit' : 'told'}" data-slot="${i}" style="--d:${d}"><i>${hit ? '✓' : i + 1}</i>${esc(l.tiles[i])}</div>`;
+    return `<button style="--d:${d}" class="slot ${x === null ? '' : 'full'} ${i === c.next ? 'next' : ''}" data-slot="${i}" ${x === null ? '' : `data-tile="${x}"`} data-do="slot" data-v="${i}" aria-label="Slot ${i + 1}, ${x === null ? 'empty' : esc(l.tiles[x])}"><i>${i + 1}</i>${x === null ? '' : esc(l.tiles[x])}</button>`;
   };
   const code = l.code.map(([d, x]) => typeof x === 'number' ? slot(x, d) : `<pre style="--d:${d}">${esc(x)}</pre>`).join('');
   const bank = c.bank.filter(x => !c.slots.includes(x) && !locked[x]);
   const free = c.slots.every((x, i) => x !== null || locked[i]);
-  return `${bar('Build it', 1)}<div class="wrap page"><p tabindex="-1">${esc(l.task)}</p>
+  return `${bar('Build it', c, l)}<div class="wrap page"><p tabindex="-1">${esc(l.task)}</p>
     <div class="code">${code}</div>
-    ${c.tries.length ? `<div class="tries">${ms.map((m, r) => squares(m, just && r === ms.length - 1)).join('')}</div>` : '<p class="soft">Tap lines to fill the five slots. Three of the eight are traps.</p>'}
+    ${c.tries.length ? `<div class="tries">${ms.map(m => squares(m)).join('')}</div>` : '<p class="soft">Tap lines to fill the five slots. Three of the eight are traps.</p>'}
     ${done ? `<div class="note"><h2>${won ? (c.tries.length === 1 ? 'First try' : `Solved in ${c.tries.length} tries`) : 'Out of tries. Here’s how it goes'}</h2><p>Why the traps fail:</p><dl>${l.no.map((w, i) => `<div><dt>${esc(l.tiles[5 + i])}</dt><dd>${esc(w)}</dd></div>`).join('')}</dl></div>`
-      : `<div class="bank">${bank.map(x => { const n = note[x]; return `<button class="tile ${n?.out ? 'out' : n ? 'moved' : ''}" data-do="tile" data-v="${x}">${esc(l.tiles[x])}${n?.out ? '<small>Trap</small>' : n ? `<small>Not slot ${[...n.not].sort().join(' or ')}</small>` : ''}</button>`; }).join('')}</div>`}
+      : `<div class="bank">${bank.map(x => { const n = note[x]; return `<button class="tile ${n?.out ? 'out' : n ? 'moved' : ''}" data-do="tile" data-v="${x}" data-tile="${x}">${esc(l.tiles[x])}${n?.out ? '<small>Trap</small>' : n ? `<small>Not slot ${[...n.not].sort().join(' or ')}</small>` : ''}</button>`; }).join('')}</div>`}
     </div>${done ? dock('Next: what does it cost?', 'stage') : dock(`Check it. ${left === 1 ? 'Last try' : `${left} tries left`}`, 'check', !free)}`;
 }
 
-function cost(c, l) {
-  const q = l.cost, done = over(c, l)[1], last = c.cost.at(-1);
-  return `${bar('Price it', 2)}<div class="wrap page"><div class="code small" role="group" aria-label="The code you built">${l.code.map(([d, x]) => `<pre style="--d:${d}">${esc(typeof x === 'number' ? l.tiles[x] : x)}</pre>`).join('')}</div>
-    <h1 tabindex="-1">${esc(q.q)}</h1>
-    <div class="opts scale">${q.o.map((o, i) => option('cost', i, esc(o), c.cost, q.a, done, i < q.a ? 'Costs more than this' : 'Costs less than this', l.system)).join('')}</div>
-    ${done ? `<div class="note"><h2>${last === q.a ? 'That’s it' : `It’s ${esc(q.o[q.a])}`}</h2><p>${esc(q.why)}</p></div>${raceBox(c.id, l.race)}` : `<p class="soft">${c.cost.length ? 'One try left.' : 'Two tries.'}</p>`}
-    </div>${done ? dock('Next: check your agent', 'stage') : ''}`;
+function cost(c, p) {
+  const q = p.cost, done = over(c, p), last = c.cost.at(-1), review = p.kind === 'review';
+  return `${bar('Price it', c, p)}<div class="wrap page">${review ? plain(p.pr.code, p.pr.a, 'hot') : plain(built(p))}
+    <h1 tabindex="-1" class="ask">${esc(q.q)}</h1>
+    <div class="opts scale">${q.o.map((o, i) => option('cost', i, esc(o), c.cost, q.a, done, i < q.a ? 'More than this' : 'Less than this')).join('')}</div>
+    ${done ? `<div class="note"><h2>${last === q.a ? 'That’s it' : `It’s ${esc(q.o[q.a])}`}</h2><p>${esc(q.why)}</p></div>${raceBox(p.race, review)}` : `<p class="soft">${c.cost.length ? 'One try left.' : 'Two tries.'}</p>`}
+    </div>${done ? dock(review ? 'Next: tell your agent' : 'Next: check your agent', 'stage') : ''}`;
 }
 
-const option = (kind, i, text, picks, a, done, hint, plain) => {
-  const no = picks.includes(i) && i !== a, yes = done && i === a;
-  return `<button class="opt ${yes ? 'yes' : no ? 'no' : ''}" data-do="${kind}" data-v="${i}" ${done || no ? 'disabled' : ''}><span>${text}</span>${yes ? '✓' : no ? (hint ? (plain ? hint.replace('Costs m', 'M').replace('Costs l', 'L') : hint) : '×') : ''}</button>`;
+const option = (kind, i, text, picks, a, done, hint) => {
+  const wrong = picks.includes(i) && i !== a, yes = done && i === a;
+  return `<button class="opt ${yes ? 'yes' : wrong ? 'no' : ''}" data-do="${kind}" data-v="${i}" ${done || wrong ? 'disabled' : ''}><span>${text}</span>${yes ? '✓' : wrong ? hint ?? '×' : ''}</button>`;
 };
 
-function raceBox(id, r) {
-  return `<div class="note race"><h2>Run it both ways</h2><div id="lanes">${lanes(id, r, r.n.length - 1)}</div><label for="size">Drag to change the size</label><input id="size" type="range" min="0" max="${r.n.length - 1}" value="${r.n.length - 1}"></div>`;
+function raceBox(r, review) {
+  return `<div class="note race"><h2>${review ? 'Watch them race' : 'Run it both ways'}</h2><div id="lanes">${lanes(r, r.n.length - 1)}</div><label for="size">Drag to change the size</label><input id="size" type="range" min="0" max="${r.n.length - 1}" value="${r.n.length - 1}"><button class="more" data-do="race">Race again</button></div>`;
 }
-function lanes(id, r, at) {
-  const n = r.n[at], a = engine.race(id, n, false), b = engine.race(id, n, true), w = x => 100 * x / Math.max(a, b);
-  return `<p>${num(n)} ${r.of}</p>${[['slow', r.slow, a], ['fast', r.fast, b]].map(([k, t, x]) => `<div class="lane ${k}"><p><span>${t}</span><span>${num(x)} ${r.unit}</span></p><div><i style="width:${w(x)}%"></i></div></div>`).join('')}`;
+function lanes(r, i, part = 1) {
+  const a = r.a[i], b = r.b[i], top = Math.max(a, b, 1), now = Math.round(top * part);
+  return `<p>${num(r.n[i])} ${esc(r.of)}</p>${[['slow', r.slow, a], ['fast', r.fast, b]].map(([k, t, x]) => { const y = Math.min(x, now); return `<div class="lane ${k}"><p><span>${esc(t)}${y === x && part < 1 ? ' ✓' : ''}</span><span>${num(y)} ${esc(r.unit)}</span></p><div><i style="width:${100 * y / top}%"></i></div></div>`; }).join('')}`;
+}
+/** Both sides work at the same speed, so the one with less to do stops first. */
+function runRace() {
+  const box = document.getElementById('lanes'), r = content(cur).race, i = Number(document.getElementById('size')?.value ?? 0), t0 = performance.now();
+  if (!box || calm()) return;
+  const step = t => {
+    if (!box.isConnected || Number(document.getElementById('size').value) !== i) return;
+    const part = Math.min(1, (t - t0) / 2400);
+    box.innerHTML = lanes(r, i, Math.max(0, part));
+    if (part < 1) requestAnimationFrame(step); else buzz(12);
+  };
+  requestAnimationFrame(step);
 }
 
 function steer(c, l) {
-  const q = l.steer, done = over(c, l)[2], right = c.steer.includes(q.a);
+  const q = l.steer, done = over(c, l), won = c.steer.includes(q.a);
   const list = q.code ? `<div class="lines">${q.code.map((o, i) => option('steer', i, `<code style="padding-left:${o.search(/\S/)}ch">${esc(o.trim())}</code>`, c.steer, q.a, done)).join('')}</div>`
     : `<div class="opts">${c.opts.map(i => option('steer', i, esc(q.o[i]), c.steer, q.a, done)).join('')}</div>`;
-  return `${bar('Check your agent', 3)}<div class="wrap page"><div class="msg"><h3>Your agent says</h3><p>${esc(q.say)}</p></div>
+  return `${bar('Check your agent', c, l)}<div class="wrap page"><div class="msg"><h3>Your agent says</h3><p>${esc(q.say)}</p></div>
     <h1 tabindex="-1" class="ask">${esc(q.q)}</h1>${list}
-    ${done ? `<div class="note"><h2>${right ? 'Good catch' : 'Here’s the one'}</h2><p>${esc(q.why)}</p></div><div class="note tip"><h2>Habit to keep</h2><p>${esc(q.tip)}</p></div>` : `<p class="soft">${c.steer.length ? 'Not that one. One try left.' : 'Two tries.'}</p>`}
+    ${done ? `<div class="note"><h2>${won ? 'Good catch' : 'Here’s the one'}</h2><p>${esc(q.why)}</p></div><div class="note tip"><h2>Habit to keep</h2><p>${esc(q.tip)}</p></div>` : `<p class="soft">${c.steer.length ? 'Not that one. One try left.' : 'Two tries.'}</p>`}
     </div>${done ? dock('See your score', 'stage') : ''}`;
 }
 
-// The text people paste to friends. It never shows a line of the answer.
+// The text people paste to friends. It never gives away an answer.
 const VERDICTS = [[100, 'Safe to ship on a Friday'], [80, 'Approved with one nit'], [60, 'Works on my machine'], [40, 'Passed after I re-ran CI'], [0, 'Rolled back before standup']];
+const verdictFor = score => VERDICTS.find(v => score >= v[0])[1];
 function shareText() {
-  const c = cur, l = LESSONS[c.id], total = points(c, l), run = streak(), r = l.race, n = r.n.at(-1);
-  const priced = ['Sent the cloud bill to finance', 'Priced it first try', 'Priced it on the second guess'][pickTry(c.cost, l.cost.a)];
-  const agent = ['Let the agent merge to main', 'Caught the agent red-handed', 'Caught the agent on a second look'][pickTry(c.steer, l.steer.a)];
-  return [`${total >= 60 ? `👍 ${NAME}` : `👀 ${NAME}?`} ${l.title}`, `${total}/100 “${VERDICTS.find(v => total >= v[0])[1]}”`, '',
-    ...marks(c).map(m => m.map(x => SHARE[x]).join('')), '', `💸 ${priced}`, `🤖 ${agent}`,
-    `⚡ ${num(engine.race(c.id, n, false))} ${r.unit} down to ${num(engine.race(c.id, n, true))}`,
-    ...(!c.practice && run > 1 ? [`🔥 ${days(run)} in a row`] : [])].join('\n');
+  const c = cur, p = content(c), s = solved(c, p), total = points(c, p), run = streak(), r = p.race;
+  const priced = ['Sent the cloud bill to finance', 'Priced it first try', 'Priced it on the second guess'][s[1]];
+  const rows = p.kind === 'review' ? [
+    `🔍 ${c.find.map(x => HEAT[engine.near(x, p.pr.a)]).join('')}`,
+    `💸 ${c.cost.map(x => x === p.cost.a ? '🟩' : '⬛').join('')}`,
+    `💬 ${c.sends.map(x => x.map((y, i) => y === p.steer.parts[i].a ? '🟩' : '⬛').join('')).join(' ')}`,
+    `🚢 ${s[3] ? (p.fix.ok ? 'Shipped it' : 'Blocked a sneaky bug') : p.fix.ok ? 'Blocked perfectly good code' : 'Shipped a sneaky bug'}`, '',
+  ] : [...marks(c).map(m => m.map(x => SHARE[x]).join('')), '', `💸 ${priced}`,
+    `🤖 ${['Let the agent merge to main', 'Caught the agent red-handed', 'Caught the agent on a second look'][s[2]]}`];
+  const name = c.practice || c.day < FIRST ? NAME : `${NAME} #${no(c.day)}`;
+  return [`${total >= 60 ? '👍' : '👀'} ${name} ${p.title}`, `${total}/100 “${verdictFor(total)}”`, '', ...rows,
+    `⚡ ${num(r.a.at(-1))} ${r.unit} down to ${num(r.b.at(-1))}`,
+    ...(!c.practice && c.day === today() && run > 1 ? [`🔥 ${days(run)} in a row`] : []), ...(LINK ? [LINK] : [])].join('\n');
 }
 
 const nextSlot = c => c.slots.findIndex((x, i) => x === null && !c.tries.some(t => t[i] === i));
-function show(v, fresh = true) {
-  view = v;
-  app.innerHTML = views[v]();
-  if (fresh) { scrollTo(0, 0); app.querySelector('[tabindex="-1"]')?.focus({ preventScroll: true }); }
+
+/** Draws a screen. `turn` is how it arrives: 1 forward, -1 back, 0 stays put. */
+function show(v, turn = 1) {
+  const rects = {};
+  if (!turn && !calm()) app.querySelectorAll('[data-tile]').forEach(e => { rects[e.dataset.tile] = e.getBoundingClientRect(); });
+  const html = views[v]();
+  view = v; app.innerHTML = html;
+  if (turn) {
+    scrollTo(0, 0); app.querySelector('[tabindex="-1"]')?.focus({ preventScroll: true });
+    if (!calm()) app.querySelectorAll('.page, .dock .btn').forEach(e => e.animate([{ transform: `translateX(${turn * 28}px)`, opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 260, easing: 'cubic-bezier(.2,.8,.3,1)' }));
+    return;
+  }
+  // Lines glide from where they were to where they are now.
+  app.querySelectorAll('[data-tile]').forEach(e => {
+    const from = rects[e.dataset.tile]; if (!from) return;
+    const to = e.getBoundingClientRect(), x = from.left - to.left, y = from.top - to.top;
+    if (x || y) e.animate([{ transform: `translate(${x}px, ${y}px)`, zIndex: 1 }, { transform: 'none', zIndex: 1 }], { duration: 240, easing: 'cubic-bezier(.2,.9,.3,1.15)' });
+  });
+}
+const pop = (sel, how = 'pop') => { if (!calm()) app.querySelectorAll(sel).forEach(e => { e.classList.remove(how); void e.offsetWidth; e.classList.add(how); }); };
+/** Redraws a round after an answer, then brings the explanation into view. */
+function answered(won, sel) {
+  save(); show('play', 0); buzz(won ? [10, 40, 18] : 30); pop(sel, won ? 'pop' : 'shake');
+  if (over(cur, content(cur))) { pop('.note', 'arrive'); app.querySelector('.note')?.scrollIntoView({ block: 'nearest', behavior: calm() ? 'auto' : 'smooth' }); }
+}
+
+async function countUp() {
+  const el = app.querySelector('.big'), to = Number(el?.dataset.count);
+  if (!el || calm()) return;
+  const t0 = performance.now(), step = t => {
+    if (!el.isConnected) return;
+    const part = Math.max(0, Math.min(1, (t - t0) / 900));
+    el.textContent = Math.round(to * (1 - (1 - part) ** 3));
+    if (part < 1) requestAnimationFrame(step); else if (to >= 80) { el.closest('.total').classList.add('glow'); buzz([15, 50, 15, 50, 30]); }
+  };
+  el.textContent = 0; requestAnimationFrame(step);
 }
 
 const acts = {
-  home() { show('home'); },
-  lesson() { begin(nextId(), false); frame = 0; show('lesson'); },
-  daily() { begin(nextId(), false); show('play'); },
-  practice(v) { begin(v, true); if (over(cur, LESSONS[v]).every(Boolean)) { cur = null; begin(v, true); } frame = 0; show('lesson'); },
+  home() { held = null; show('home', -1); },
+  history() { if (view === 'home') month = null; held = null; show('history', view === 'result' ? -1 : 1); },
+  month(v) { month += v; show('history', 0); app.querySelector(`[data-do=month][data-v="${v}"]:enabled, [data-do=month]:enabled`)?.focus({ preventScroll: true }); },
+  again() { got = 'loading'; show('home', 0); open(); },
+  lesson() { begin(); frame = 0; show('lesson'); },
+  daily() { begin(); show('play'); },
+  practice(v) { if (cur?.practice && cur.id === v && !cur.done) { frame = 0; return show('lesson'); } begin(v); frame = 0; show('lesson'); },
   play() { show('play'); },
-  result() { const e = playedToday(); if (e) cur = { ...e.play, id: e.id, day: e.day, practice: false }; show('result'); },
-  frame(v) { frame += v; show('lesson', false); app.querySelector(`[data-do=frame][data-v="${v}"]:enabled, [data-do=frame]:enabled`)?.focus({ preventScroll: true }); say(LESSONS[cur.id].viz[frame].t); },
-  slot(v) { const c = cur; c.slots[v] = null; c.next = v; save(); show('play', false); app.querySelector(`[data-do=slot][data-v="${v}"]`)?.focus({ preventScroll: true }); },
+  result(day) { const e = entry(day); if (!e) return; held = view === 'history' ? 'history' : null; cur = { ...e.play, day, practice: false, ...(e.id === undefined ? {} : { id: e.id }) }; show('result'); countUp(); },
+  frame(v) { frame += v; show('lesson', 0); app.querySelector(`[data-do=frame][data-v="${v}"]:enabled, [data-do=frame]:enabled`)?.focus({ preventScroll: true }); say(content(cur).viz[frame].t); pop('.cell', 'pop'); },
+  slot(v) { const c = cur; c.slots[v] = null; c.next = v; save(); show('play', 0); app.querySelector(`[data-do=slot][data-v="${v}"]`)?.focus({ preventScroll: true }); },
   tile(v) {
     const c = cur; if (c.next < 0) return;
-    c.slots[c.next] = v; c.next = nextSlot(c); save(); show('play', false);
+    c.slots[c.next] = v; c.next = nextSlot(c); save(); buzz(6); show('play', 0);
     app.querySelector(c.next < 0 ? '[data-do=check]' : '[data-do=tile]')?.focus({ preventScroll: true });
   },
-  check() {
-    const c = cur, l = LESSONS[c.id], guess = c.slots.map((x, i) => x ?? i), m = engine.mark(guess, ANSWER), n = k => m.filter(x => x === k).length;
+  async check() {
+    const c = cur, l = content(c), guess = c.slots.map((x, i) => x ?? i), m = engine.mark(guess, ANSWER), n = k => m.filter(x => x === k).length, fresh = c.slots.map(x => x !== null);
     c.tries.push(guess); c.slots = [null, null, null, null, null]; c.next = nextSlot(c); save();
-    just = true; show('play', false); just = false;
-    say(over(c, l)[0] ? (buildTry(c) ? 'Solved.' : 'Out of tries.') : `${n(2)} right, ${n(1)} in another slot, ${n(0)} not used.`);
-    app.querySelector('.tries')?.scrollIntoView({ block: 'nearest' });
-  },
-  cost(v) { cur.cost.push(v); save(); show('play', false); say(v === LESSONS[cur.id].cost.a ? 'Right.' : 'Not that one.'); },
-  steer(v) { cur.steer.push(v); save(); show('play', false); say(v === LESSONS[cur.id].steer.a ? 'Right.' : 'Not that one.'); },
-  stage() {
-    const c = cur;
-    if (c.stage < 2) { c.stage++; save(); return show('play'); }
-    if (!c.practice && !S.log.some(e => e.day === c.day)) {
-      const { id, day, practice, ...play } = c;
-      S.log.push({ id, day, score: points(c, LESSONS[id]), play }); save();
+    if (!calm()) { // Turn the lines over one at a time.
+      busy = true;
+      for (const i of ANSWER) {
+        if (!fresh[i]) continue;
+        const e = app.querySelector(`[data-slot="${i}"]`);
+        e?.animate([{ transform: 'rotateX(0)' }, { transform: 'rotateX(90deg)' }], { duration: 110 });
+        await wait(110);
+        e?.classList.add(`r${m[i]}`); if (e) e.querySelector('i').textContent = MARK[m[i]];
+        e?.animate([{ transform: 'rotateX(-90deg)' }, { transform: 'rotateX(0)' }], { duration: 150, easing: 'ease-out' });
+        buzz(m[i] === 2 ? 12 : 4);
+        await wait(130);
+      }
+      await wait(420); busy = false;
+      if (cur !== c || view !== 'play') return;
     }
-    show('result');
+    show('play', 0);
+    say(over(c, l) ? (buildTry(c) ? 'Solved.' : 'Out of tries.') : `${n(2)} right, ${n(1)} in another slot, ${n(0)} not used.`);
+    if (over(c, l)) { pop('.slot', 'pop'); pop('.note', 'arrive'); }
+    app.querySelector('.tries')?.scrollIntoView({ block: 'nearest', behavior: calm() ? 'auto' : 'smooth' });
   },
+  line(v) {
+    const p = content(cur), heat = engine.near(v, p.pr.a); cur.find.push(v);
+    answered(heat === 2, `[data-do=line][data-v="${v}"]`); say(['Cold.', 'Close.', 'Found it.'][heat]);
+  },
+  cost(v) {
+    const p = content(cur), won = v === p.cost.a; cur.cost.push(v);
+    answered(won, `[data-do=cost][data-v="${v}"]`); say(won ? 'Right.' : 'Not that one.');
+    if (over(cur, p) && !calm()) { // Start the race when it scrolls into view.
+      const box = document.getElementById('lanes'), eye = new IntersectionObserver(([e]) => { if (e.isIntersecting) { eye.disconnect(); runRace(); } }, { threshold: .7, rootMargin: '0px 0px -80px' });
+      eye.observe(box);
+    }
+  },
+  race() { runRace(); },
+  steer(v) { const won = v === content(cur).steer.a; cur.steer.push(v); answered(won, `[data-do=steer][data-v="${v}"]`); say(won ? 'Right.' : 'Not that one.'); },
+  pick(v) { cur.pick[Math.floor(v / 3)] = v % 3; save(); buzz(6); show('play', 0); app.querySelector(`[data-do=pick][data-v="${v}"]`)?.focus({ preventScroll: true }); },
+  post() {
+    const c = cur, p = content(c), a = right(p), sent = [...c.pick];
+    // Three choices and three tries, and a wrong choice is crossed out, so the third try always lands.
+    c.sends.push(sent); c.pick = sent.map((x, i) => x === a[i] ? x : null);
+    if (over(c, p)) { save(); buzz([10, 40, 18]); show('play'); say('Sent. That works.'); return; }
+    answered(false, '.opt.no'); pop('.opt.yes'); scrollTo({ top: 0, behavior: calm() ? 'auto' : 'smooth' }); say(`${sent.filter((x, i) => x === a[i]).length} of 3 right.`);
+  },
+  judge(v) { cur.verdict = v === 1; const won = cur.verdict === content(cur).fix.ok; answered(won, '.none'); pop('.stamp', 'slam'); if (!won) pop('.stamped', 'shake'); app.querySelector('.note h2')?.focus({ preventScroll: true }); },
+  stage() {
+    const c = cur, p = content(c);
+    if (c.stage < KINDS[p.kind].rounds.length - 1) { c.stage++; save(); return show('play'); }
+    if (c.practice) { if (!c.done) { c.done = true; S.runs.push([c.id, points(c, p)]); save(); } }
+    else if (!entry(c.day)) { const { day, practice, pick, slots, bank, opts, next, ...play } = c; S.log.push({ day, title: p.title, score: points(c, p), play }); if (S.daily === c) S.daily = null; save(); }
+    held = null; show('result'); countUp();
+  },
+  async send() { try { await navigator.share({ text: shareText() }); } catch { /* They changed their mind. */ } },
   async copy(_, b) {
     try { await navigator.clipboard.writeText(shareText()); b.textContent = 'Copied. Go paste it'; say('Copied.'); }
-    catch { b.outerHTML = `<textarea class="note" rows="12" readonly aria-label="Result to copy" style="width:100%;font:16px/1.4 inherit;color:inherit;border:0">${esc(shareText())}</textarea>`; app.querySelector('textarea').select(); }
+    catch { app.querySelector('.share p').outerHTML = `<textarea rows="12" readonly aria-label="Result to copy">${esc(shareText())}</textarea>`; app.querySelector('textarea').select(); }
   },
 };
 
-app.addEventListener('click', e => { const b = e.target.closest('[data-do]'); if (b && !b.disabled) acts[b.dataset.do](Number(b.dataset.v), b); });
-app.addEventListener('input', e => { if (e.target.id === 'size') document.getElementById('lanes').innerHTML = lanes(cur.id, LESSONS[cur.id].race, Number(e.target.value)); });
-// A home screen app can stay open overnight, so look for a new day when it comes back.
-document.addEventListener('visibilitychange', () => { if (!document.hidden && today() !== shownDay) { shownDay = today(); if (view === 'home' || view === 'result') show('home'); } });
+app.addEventListener('click', e => { const b = e.target.closest('[data-do]'); if (b && !b.disabled && !busy) acts[b.dataset.do](Number(b.dataset.v), b); });
+app.addEventListener('input', e => { if (e.target.id === 'size') document.getElementById('lanes').innerHTML = lanes(content(cur).race, Number(e.target.value)); });
 
-show('home');
+/** Gets today's puzzle and shows it, unless someone is already doing something else. */
+async function open() {
+  const day = shownDay = today();
+  got = shelf[day] ? 'ready' : 'loading';
+  if (view === 'home') show('home', 0);
+  if (got !== 'ready') { got = await load(day); if (view === 'home') show('home', 0); }
+  if (got === 'ready') stock();
+}
+// A home screen app can stay open overnight, so look for a new day when it comes back.
+document.addEventListener('visibilitychange', () => { if (!document.hidden && (today() !== shownDay || got === 'offline')) open(); });
+addEventListener('online', () => { if (got === 'offline') open(); });
+setInterval(() => { if (document.hidden) return; if (today() !== shownDay) return open(); const u = document.getElementById('until'); if (u) u.textContent = until(); }, 2e4);
+
+view = 'start'; got = shelf[today()] ? 'ready' : 'loading';
+show('home', 0); open();
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => { /* Works online only. */ });
