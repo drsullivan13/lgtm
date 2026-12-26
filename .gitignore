@@ -5,3 +5,4 @@ engine.wasm
 *.p12
 *.mobileprovision
 .DS_Store
+__pycache__/

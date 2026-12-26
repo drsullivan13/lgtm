@@ -2,10 +2,42 @@
 
 One file per day, named for its date. Everyone gets the same puzzle on that date in their own time zone. Puzzle 1 is
 2026-12-26, and there can't be gaps. `python3 tools/puzzles.py` checks every puzzle and writes `app/daily/`;
-`--status` shows how many days are ready..
+`--status` shows how many days are ready.
 
-- **Monday to Saturday:** `kind='review'`, an agent's pull request. Copy the shape of `2026-12-29.py`.
-- **Sunday:** five lines to put in order. Copy `2026-12-27.py`, or move one in from `spare/`.
+- **Monday to Saturday:** `kind='case'`. An app is struggling: read the signs, do one step by hand, brief the agent, check
+  its code. Copy the shape of `2026-12-29.py`.
+- **Sunday:** five lines to put in order, a breather. Copy `2026-12-27.py`, or move one in from `spare/`.
+- **Now and then:** `kind='review'`, an agent's pull request. `spare/` has seven.
+
+## A week is one pattern
+
+Monday to Saturday teach the same pattern (`topic`), and each day adds one new idea to it. Order the patterns the way a
+good algorithms course would: sliding window, two pointers, binary search, hashing and caching, stacks and queues, heaps,
+prefix sums, trees, graphs, backtracking, dynamic programming, greedy, then system design (indexes, batching, queues,
+backpressure, retries, sharding). After that, come back to each with harder stories. Don't repeat a pattern within
+eight weeks, or a story ever.
+
+Monday is the plain idea and anyone can do it. Tuesday to Thursday each bend it. Friday uses it in a real system or on a
+nasty input. Saturday is the hard version. For the week of December 28: fixed length, shortest that reaches a goal, one
+miss forgiven, a window over time, has everything, highest in every window.
+
+## What makes a good case
+
+- **The signs are enough.** Three bars with real numbers. From them, people can work out how the code grows without
+  seeing it. Mix up what's asked: how it scales, how long the next size takes, what is using the memory, the worst input.
+  When the four options have no order from less to more, set `pick=True`.
+- **Speed and space both matter.** At least one day a week is about memory.
+- **The step by hand is the insight.** Someone who gets it could explain the algorithm to a friend. Four to eight things
+  to tap and one right answer. `hand()` works it out in code, so the tool can check it.
+- **The brief has three parts,** with the right choice written first (the tool mixes them): the idea, a time and space
+  budget, and proof that would fail if the code were wrong. The wrong ones are things a busy person would really say.
+- **The agent's code is a real decision.** About half are ready to merge. The others have one subtle bug, in the part that
+  the lesson is about. Vary it, so nobody can guess from a pattern. The reason names an input that breaks it.
+- **The tip is one habit** to use with an agent the same day.
+- `healthy(e)` compares the code with a simple, slow, right version on many small inputs. `GOOD` is needed when the
+  agent's code has a bug. `slow(n)` and `fast(n)` count the work for the race.
+- Four to six minutes in all. Plain Python that someone who writes another language can read. Spread the right cost
+  answer over all four places.
 
 ## What makes a good review
 
@@ -22,8 +54,6 @@ One file per day, named for its date. Everyone gets the same puzzle on that date
 - **The second version is a real decision.** About half are ready to merge. The others fix the bug and break something
   else: lost order, a dropped check, a leak. Vary it, so nobody can guess from a pattern.
 - **The tip is one habit** to use with an agent the same day.
-- **Easier on Monday, hardest on Saturday.** Four to six minutes in all. Plain Python that someone who writes another
-  language can read.
 
 `healthy(e)` runs a version of the code against small stand-ins for the database, clock and so on, and returns whether it
 does everything it should. `work(e, n)` runs it and counts something real, for the race. `GOOD` is a healthy version, needed

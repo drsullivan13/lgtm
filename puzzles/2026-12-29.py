@@ -1,50 +1,34 @@
-"""One seat, fifty buyers"""
-P = dict(kind='review',
-  topic='Concurrency', title='The last ticket', hook='One seat left. Fifty thumbs on the button.',
-  idea=['Code reads top to bottom, but real life doesn’t. Between the line that checks and the line that saves, someone else can run the very same code.',
-        'The cure is to check and change in a single step that the database does for you. Either you got the seat or you didn’t. There’s no gap to fall into.'],
-  cue='two people can do the same thing at the same moment',
-  viz=[dict(c=['seats: 1'], m='g', t='One seat left.'),
-       dict(c=['Ana: 1', 'Ben: 1'], m='aa', t='Ana and Ben both look. Both see one seat.'),
-       dict(c=['Ana ✓', 'Ben ✓'], m='aa', t='Both save “0 left”. Two tickets, one seat, one awkward evening.')],
-  pr=dict(name='Sell tickets', say='Ticket sales work. I bought one, and the count went from 100 to 99.',
-    code=['def buy(event, user):', '  seats = db.seats_left(event)', '  if seats == 0:', '    return "sold out"', '  payment = bank.charge(user, PRICE)', '  db.add_ticket(event, user, payment)', '  email.send_ticket(user)', '  db.set_seats_left(event, seats - 1)', '  return "ok"'],
-    q='A 100-seat show sold 130 tickets. Tap the line that saves an old number.', a=7, why='seats was read before the payment. By now other people have bought, and this writes over their change.'),
-  cost=dict(q='One seat is left and 50 people tap Buy in the same second. At worst, how many get charged?', o=['1', '2', '25', '50'], a=3, why='If all 50 read “1 left” before anyone saves, all 50 get past the check.'),
-  race=dict(n=[2, 10, 50, 200], of='people after the last seat', unit='people charged', slow='The agent’s version', fast='Take the seat first'),
-  steer=dict(wrong=['The count is read, then saved later, so buyers overwrite each other.', 'Too many people are buying at once.', 'The seat count is sometimes wrong.'],
-    change=['Take the seat in one database step that fails at zero, before charging.', 'Read the count again right before saving it.', 'Make each buyer wait a random moment first.'],
-    proof=['Add a test where 50 buyers race for one seat and one gets it.', 'Add a test where one buyer gets one seat.', 'Buy a ticket and check the count.'],
-    why='Reading again only makes the gap smaller. A race needs a test that races, because one buyer at a time always works.', tip='For anything shared, ask for a test with many users at once.'),
-  fix=dict(say='take_seat now subtracts one only if a seat is left, and says whether it did. In the test, 50 buyers race and one gets in.',
-    code=['def buy(event, user):', '  if not db.take_seat(event):', '    return "sold out"', '  try:', '    payment = bank.charge(user, PRICE)', '  except PaymentFailed:', '    db.give_back_seat(event)', '    return "payment failed"', '  db.add_ticket(event, user, payment)', '  email.send_ticket(user)', '  return "ok"'],
-    ok=True, why='The seat is taken in one step before any money moves, and a failed payment gives it back. The test races, too.'))
+"""Shortest stretch that reaches a total"""
+P = dict(kind='case', topic='Sliding window', title='Fill the truck', hook='Dispatch waits, and so do the drivers.',
+  idea=['Yesterday the window had a fixed length. Today it breathes. It grows until it has enough, then shrinks from the left for as long as it still has enough.',
+        'It looks like a loop inside a loop, but count the steps differently: each item comes in once and goes out once. That’s two steps per item, at most.'],
+  cue='you need the shortest stretch that reaches a goal, and nothing in the list is negative',
+  viz=[dict(c=[3, 1, 2, 5, 1], m='aaa..', t='The goal is 6. Grow: 3 + 1 + 2 is enough, in three stops.'),
+       dict(c=[3, 1, 2, 5, 1], m='daaa.', t='Drop the 3 and take in the 5. That’s 8, more than enough.'),
+       dict(c=[3, 1, 2, 5, 1], m='ddgg.', t='Keep shrinking while it’s enough: 2 + 5 is 7, in two stops.')],
+  symptom=dict(say='“Quick fill” finds the fewest stops in a row with enough packages to fill a truck. It’s fine for one town.',
+    bars=[['1,000 stops', '0.2 s', 0.2], ['2,000 stops', '0.8 s', 0.8], ['4,000 stops', '3.2 s', 3.2]], after=['1 ms', '2 ms', '4 ms']),
+  cost=dict(q='The big city has 8,000 stops. How long will that take?', o=['3.2 s', '6.4 s', '12.8 s', '25.6 s'], a=2,
+    why='Every doubling so far made it four times slower, so it’s 4 × 3.2. That pattern is O(n²): it tries every start with every end.'),
+  hands=dict(q='The truck needs 7 packages. Tap the shortest stretch of stops that fills it.', say='The stops have to be next to each other. More than 7 is fine.',
+    c=[2, 3, 1, 2, 4, 3], a=[4, 5], on='Take', off='Skip',
+    why='4 + 3 is 7, in two stops. You could have stopped at 3 + 1 + 2 + 4, which is plenty, but shrinking it and moving on finds something shorter.'),
+  race=dict(n=[100, 1000, 4000, 8000], of='stops', unit='steps', slow='Every start and end', fast='Grow and shrink'),
+  steer=dict(idea=['Grow until the truck is full, then shrink from the left while it still is.', 'Sort the stops by packages and take the biggest first.', 'Try every length, starting with the shortest.'],
+    budget=['O(n) time. Each stop goes in once and comes out once.', 'O(n²) time. It has a loop in a loop, so it can’t be faster.', 'O(n log n) time. Sort the stops first.'],
+    proof=['Count how often each stop is touched. It should never be more than twice.', 'Show me it finds a stretch on my route.', 'Show me it returns something on every route.'],
+    why='Sorting loses which stops are neighbors. And a loop in a loop isn’t always O(n²). What counts is how often each item is touched.', tip='Don’t count the loops. Count how often each item gets touched.'),
+  fix=dict(say='Done. It grows and shrinks one window, and no stop is touched more than twice.',
+    code=['def quick_fill(packages, need):', '  best, total, start = INF, 0, 0', '  for end, count in enumerate(packages):', '    total += count', '    if total >= need:', '      best = min(best, end - start + 1)', '      total -= packages[start]', '      start += 1', '  return best'],
+    ok=False, why='It shrinks only once for each new stop. With 1, 1, 1, 7 it answers 4 stops, when the last one fills the truck alone. That if has to be a while.'))
 
-class PaymentFailed(Exception): pass
-ENV = {'PaymentFailed': PaymentFailed, 'PRICE': 30}
+import itertools
+GOOD = [x.replace('if total', 'while total') for x in P['fix']['code']]
 
-def work(e, n, broke=()):
-    """n buyers who all look before anyone saves."""
-    class DB:
-        left, tickets = 1, []
-        def seats_left(self, ev): return 1
-        def set_seats_left(self, ev, x): self.left = x
-        def take_seat(self, ev):
-            if self.left == 0: return False
-            self.left -= 1; return True
-        def give_back_seat(self, ev): self.left += 1
-        def add_ticket(self, *a): self.tickets.append(a)
-    class Bank:
-        charged = 0
-        def charge(self, user, price):
-            if user in broke: raise PaymentFailed
-            self.charged += 1; return 1
-    class Email:
-        def send_ticket(self, user): pass
-    db, bank = DB(), Bank(); db.tickets = []
-    e.update(db=db, bank=bank, email=Email())
-    said = [e['buy']('show', u) for u in range(n)]
-    assert said.count('ok') == bank.charged == len(db.tickets)
-    return bank.charged
-
-def healthy(e): return work(e, 50) == 1 and work(e, 50, broke={0, 1}) == 1
+def best(t, need): return min((j - i for i in range(len(t)) for j in range(i + 1, len(t) + 1) if sum(t[i:j]) >= need), default=float('inf'))
+def healthy(e): return all(e['quick_fill'](list(t), 7) == best(t, 7) for n in range(6) for t in itertools.product((1, 3, 7), repeat=n))
+def hand():
+    t = P['hands']['c']; spans = [list(range(i, j)) for i in range(6) for j in range(i + 1, 7) if sum(t[i:j]) >= 7]
+    short = [s for s in spans if len(s) == best(t, 7)]; assert len(short) == 1; return short[0]
+def slow(n): return n * (n + 1) // 2
+def fast(n): return 2 * n

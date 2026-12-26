@@ -6,15 +6,16 @@ A daily coding puzzle to keep engineers sharp in the age of coding agents. Think
 
 ![The home, build, cost and result screens on an iPhone](docs/screens.png)
 
-Every morning there is one new puzzle, the same for everyone, and you get one go at it. Your coding agent has opened a
-pull request:
+Every morning there is one new puzzle, the same for everyone, and you get one go at it. An app is struggling, and you have
+a coding agent to help:
 
-1. **Find it.** Tap the line that will hurt in production. Four tries, with hot and cold hints.
-2. **Price it.** Say what it costs in time, memory or money, then watch the two versions race.
-3. **Tell your agent.** Put together the comment that gets it fixed: what's wrong, what to change, what proof to bring.
-4. **Merge it?** The agent tries again. Sometimes it's ready. Sometimes it broke something else.
+1. **Read the signs.** From a few measurements, work out how the code scales in time or memory.
+2. **Work it out.** Do the key step of a better algorithm by hand, then watch the slow and fast ways race.
+3. **Brief your agent.** Give it the idea, a time and space budget, and the proof you want to see.
+4. **Merge it?** The agent sends code. Sometimes it's ready. Sometimes there's a bug. Then watch your app recover.
 
-Then share your score, keep your streak, and look back through your history. On Sundays you build it yourself instead:
+Each week is about one pattern, such as sliding window, with an optional lesson every day. Monday is gentle and Saturday
+isn't. Then share your score, keep your streak, and look back through your history. On Sundays you build it yourself instead:
 five lines of code in five tries. The library has 14 more lessons to play whenever you like.
 
 ## How it's built

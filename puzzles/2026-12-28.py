@@ -1,41 +1,28 @@
-"""The export that eats all the memory"""
-P = dict(kind='review',
-  topic='Memory', title='The nightly export', hook='Works on 500 rows. Tonight there are 8 million.',
-  idea=['You can move a lake through a garden hose. You don’t need a bucket the size of the lake. Code that handles one row at a time uses the same memory for ten rows or ten million.',
-        'A stream hands you rows as you ask for them. It can only be read once, and some innocent-looking code will quietly fill the bucket.'],
-  cue='the data could be bigger than the machine’s memory',
-  viz=[dict(c=['1', '2', '3', '4', '5', '6'], m='aaaaaa', t='The bucket: every row is in memory before the first one is written.'),
-       dict(c=['1', '2', '3', '4', '5', '6'], m='dda...', t='The hose: row 3 is in memory. Rows 1 and 2 are written and gone.'),
-       dict(c=['1', '2', '3', '4', '5', '6'], m='dddddg', t='Same file at the end, and never more than one row held.')],
-  pr=dict(name='Export events every night', say='The export is ready. I ran it on a sample of 500 events and the file looks perfect.',
-    code=['def export_events(path, day):', '  total = 0', '  with open(path, "w") as out:', '    out.write(HEADER)', '    events = list(db.stream(day))', '    for event in events:', '      out.write(to_csv(event))', '      total += 1', '  log.info("exported %d", total)', '  return total'],
-    q='At night the job gets killed for using too much memory. Tap the line to blame.', a=4, why='list() reads the whole stream into memory before the loop writes a single line.'),
-  cost=dict(q='An event is about 1 KB, and a busy day has 8 million. How much memory does it need?', o=['80 MB', '800 MB', '8 GB', '80 GB'], a=2, why='8 million times 1 KB is 8 GB. The sample needed half a megabyte, so nothing looked wrong.'),
-  race=dict(n=[10, 100, 1000, 10000], of='events', unit='events held at once', slow='The agent’s version', fast='One at a time'),
-  steer=dict(wrong=['list() holds the whole day in memory before writing.', 'The job crashes at night.', 'Writing one line at a time is slow.'],
-    change=['Loop over the stream directly, one event at a time.', 'Run it on a machine with more memory.', 'Export the first million events only.'],
-    proof=['Show me peak memory for 1,000 and 1,000,000 events.', 'Check that the file opens.', 'Time it on the sample again.'],
-    why='A bigger machine only moves the day it breaks. Asking for memory at two sizes shows whether it still grows.', tip='Ask for the same measurement at two sizes. A flat line is the proof.'),
-  fix=dict(say='Fixed! It streams now. I also added a handy log line at the start with the number of events.',
-    code=['def export_events(path, day):', '  total = 0', '  with open(path, "w") as out:', '    out.write(HEADER)', '    events = db.stream(day)', '    log.info("found %d", len(list(events)))', '    for event in events:', '      out.write(to_csv(event))', '      total += 1', '  log.info("exported %d", total)', '  return total'],
-    ok=False, why='The handy log line calls list() again, so it still fills the memory. It also uses up the stream, so the loop finds nothing and the file has only a header.'))
+"""Best stretch of k days"""
+P = dict(kind='case', topic='Sliding window', title='The best month', hook='The step counter crawls when you look at a whole year.',
+  idea=['Think of a train window. As the train rolls on, one tree leaves on the left and one appears on the right. Everything in the middle is the same view, moved over.',
+        'A window with a fixed length works like that. To get the new total, you don’t add everything up again. You fix the two ends.'],
+  cue='you need a total or an average for every stretch of the same length',
+  viz=[dict(c=[2, 5, 1, 4, 3, 6], m='aaa...', t='Three days: 2 + 5 + 1 is 8.'),
+       dict(c=[2, 5, 1, 4, 3, 6], m='dggg..', t='Slide one day. The 5 and the 1 are still there. Only the ends changed.'),
+       dict(c=[2, 5, 1, 4, 3, 6], m='ddd.gg', t='Whatever the length, each slide touches two numbers.')],
+  symptom=dict(say='“Best stretch” finds your highest step total for any number of days in a row. A best week is quick. A best year isn’t.',
+    bars=[['30 days', '0.3 s', 0.3], ['90 days', '0.9 s', 0.9], ['360 days', '3.6 s', 3.6]], after=['10 ms', '10 ms', '10 ms']),
+  cost=dict(q='A stretch 3 times longer takes 3 times as long. So does a history 3 times longer. With n days of history and a stretch of k, how does it scale?', o=['O(k)', 'O(n + k)', 'O(n × k)', 'O(n²)'], a=2,
+    why='It adds up k days from scratch, and does that at every one of the n starting points.'),
+  hands=dict(q='The window slides by one day. Which days do you need for the new total?', say='Days 1 to 4 added up to 20. Now you want days 2 to 5. Use the 20, and tap only the days you need.',
+    c=[6, 3, 7, 4, 5], a=[0, 4], on='Use', off='Skip',
+    why='Take away the 6 that left and add the 5 that came in: 20 − 6 + 5 is 19. The middle didn’t change, so you never add it up again. That’s true for 4 days or 400.'),
+  race=dict(n=[7, 30, 90, 360], of='days in the stretch, 10 years of steps', unit='additions', slow='Add it all up', fast='Fix the ends'),
+  steer=dict(idea=['Keep a running total. Add the day that enters, subtract the day that leaves.', 'Add up each stretch, but skip days with zero steps.', 'Save the total for every start and every length.'],
+    budget=['O(n) time, O(1) space. The length of the stretch shouldn’t matter.', 'O(n × k) time, spread over several threads.', 'O(1) time. Only look at the latest stretch.'],
+    proof=['Time stretches of 30 and 360 days. They should take the same time.', 'Time a stretch of 7 days.', 'Check that the page loads.'],
+    why='Threads would split the waste without removing it. And a 7-day test was always quick, so it proves nothing.', tip='Ask for proof at the size that used to hurt.'),
+  fix=dict(say='Done. It keeps a running total now. 30 days and 360 days both take 10 ms.',
+    code=['def best_stretch(steps, k):', '  total = sum(steps[:k])', '  best = total', '  for i in range(k, len(steps)):', '    total += steps[i] - steps[i - k]', '    best = max(best, total)', '  return best'],
+    ok=True, why='The ends are right: day i comes in, day i − k goes out. It also counts the first stretch, which is easy to forget. Ship it.'))
 
-import io
-
-def work(e, n):
-    live = [0, 0]
-    class Event:
-        def __init__(self, i): self.i = i; live[0] += 1; live[1] = max(live)
-        def __del__(self): live[0] -= 1
-    class File(io.StringIO):
-        def close(self): e['text'] = self.getvalue(); super().close()
-    class DB:
-        def stream(self, day): return (Event(i) for i in range(n))
-    class Log:
-        def info(self, *a): pass
-    e.update(db=DB(), log=Log(), HEADER='id\n', to_csv=lambda ev: f'{ev.i}\n', open=lambda *a: File())
-    assert e['export_events']('x', 1) == n and e['text'] == 'id\n' + ''.join(f'{i}\n' for i in range(n))
-    return live[1]
-
-GOOD = ['def export_events(path, day):', '  total = 0', '  with open(path, "w") as out:', '    out.write(HEADER)', '    for event in db.stream(day):', '      out.write(to_csv(event))', '      total += 1', '  log.info("exported %d", total)', '  return total']
-def healthy(e): return work(e, 1000) <= 3
+def healthy(e): return all(e['best_stretch'](s, k) == max(sum(s[i:i + k]) for i in range(len(s) - k + 1)) for s in ([6, 3, 7, 4, 5], [9, 1, 1], [1, 2, 9], [4]) for k in range(1, len(s) + 1))
+def hand(): a, b = {0, 1, 2, 3}, {1, 2, 3, 4}; return sorted(a ^ b)
+def slow(k): return (3650 - k + 1) * k
+def fast(k): return k + 2 * (3650 - k)

@@ -1,44 +1,35 @@
-"""Polling without mercy"""
-P = dict(kind='review',
-  topic='Load', title='Are we there yet?', hook='The most annoying kid in the back seat is a loop.',
-  idea=['Asking a server “are you done?” is cheap once. In a tight loop, one waiting person turns into hundreds of requests, and a crowd turns into an outage.',
-        'Wait a little, then a little longer each time. Short jobs still feel quick, long jobs make few calls, and a limit makes sure the loop ends.'],
-  cue='code waits for something it doesn’t control',
-  viz=[dict(c=['?', '?', '?', '?', '?', '?', '?', '?'], m='aaaaaaaa', t='Asking nonstop: eight calls, and it’s still the first second.'),
-       dict(c=['?', '', '?', '', '', '', '?', ''], m='a.a...a.', t='Backing off: ask, wait 1, ask, wait 2, ask, wait 4.'),
-       dict(c=['1', '2', '4', '8', '16', '30'], m='aaaaag', t='The wait doubles until it reaches a cap.')],
-  pr=dict(name='Wait for the yearly report', say='The page now waits for the report and downloads it the moment it’s ready. It feels great.',
-    code=['def wait_for_report(job):', '  started = now()', '  while now() - started < 600:', '    status = api.status(job)', '    if status == "done":', '      return api.download(job)', '    if status == "failed":', '      raise ReportFailed(job)', '    sleep(0.01)', '  raise TimedOut(job)'],
-    q='It’s January 1, everyone wants their yearly report, and the API is down. Tap the line that did it.', a=8, why='A hundredth of a second between calls means up to 100 calls a second for each person waiting.'),
-  cost=dict(q='200 people wait for a report that takes a minute. At most, how many status calls is that?', o=['12,000', '120,000', '1.2 million', '12 million'], a=2, why='100 a second × 60 seconds × 200 people is 1.2 million.'),
-  race=dict(n=[5, 30, 120, 500], of='seconds until it’s ready', unit='status calls', slow='The agent’s version', fast='Wait longer each time'),
-  steer=dict(wrong=['It asks up to 100 times a second for each person waiting.', 'The API can’t handle real traffic.', 'The loop never ends.'],
-    change=['Wait 1 second, then double it each time, up to 30.', 'Raise the API’s limits for January.', 'Stop after 10 tries.'],
-    proof=['Show me how many calls a 60-second report makes.', 'Show me that the report downloads.', 'Show me that the loop ends.'],
-    why='Counting the calls is the only check that sees this problem. The report downloads either way.', tip='When code waits, ask how many times it asks.'),
-  fix=dict(say='It backs off now: 1 second, 2, 4, up to 30. A 60-second report makes 7 calls.',
-    code=['def wait_for_report(job):', '  started, wait = now(), 1', '  while now() - started < 600:', '    status = api.status(job)', '    if status == "done":', '      return api.download(job)', '    sleep(wait)', '    wait = min(wait * 2, 30)', '  raise TimedOut(job)'],
-    ok=False, why='Look at what disappeared. The check for “failed” is gone, so a broken report now keeps people waiting ten minutes. Read the lines an agent removes, not only the ones it adds.'))
+"""Shortest stretch that has everything"""
+P = dict(kind='case', topic='Sliding window', title='New year, one walk', hook='Bakery, pharmacy, post office. Then back to the couch.',
+  idea=['Sometimes the rule is a shopping list: the window has to hold at least one of each. Count what it has, and keep one more number: how many things are still missing.',
+        'When nothing is missing, shrink. Spare items can fall off the left without any harm. Stop when you’d lose something you need.'],
+  cue='the shortest stretch has to contain a whole set of things',
+  viz=[dict(c=['A', 'B', 'B', 'A', 'C', 'B'], m='aaaaa.', t='You need A, B and C. The window has them all, with spares.'),
+       dict(c=['A', 'B', 'B', 'A', 'C', 'B'], m='daaaa.', t='Drop the first A. There’s another one, so nothing is missing.'),
+       dict(c=['A', 'B', 'B', 'A', 'C', 'B'], m='dd.gg.', t='Drop one more B, and the third one is your last. B, A, C: three steps.')],
+  symptom=dict(say='“One walk” finds the shortest walk past every errand on your list. On some streets it’s instant. On others it takes forever, at the same length.',
+    bars=[['Shops mixed', '10 ms', 10], ['Post office halfway', '1.2 s', 1200], ['Post office last', '2.4 s', 2400]], after=['5 ms', '5 ms', '5 ms']),
+  cost=dict(pick=True, q='It starts at every shop and walks until it has everything. Which street is the worst case?', o=['One where the errands are next door', 'One where an errand is only at the far end', 'One with a single errand', 'One with few shops'], a=1,
+    why='From every start it has to walk all the way to the end: O(n²). Worst cases come from how the data is laid out, not only from how much there is.'),
+  hands=dict(q='You need bread, pills and stamps. Tap the shortest walk that has all three.', say='The shops have to be next to each other.',
+    c=['💊', '🥖', '🥖', '📮', '🥖', '💊'], a=[3, 4, 5], on='Walk', off='Skip',
+    why='Stamps, bread, pills: three shops, and you can’t do better with three errands. The first walk with everything has four, so stopping there would be too soon.'),
+  race=dict(n=[100, 1000, 10000, 40000], of='shops, stamps at the far end', unit='shops visited', slow='Start over', fast='Grow and shrink'),
+  steer=dict(idea=['Grow until nothing is missing, then shrink from the left while that’s still true.', 'Stop at the first walk that has everything.', 'Go to the nearest shop for each errand, one at a time.'],
+    budget=['O(n) time on every street. Space only for the errands.', 'O(n) time on most streets.', 'O(n²) time. You have to check every start to be sure.'],
+    proof=['Compare it with the old version on streets with lots of repeats.', 'Test it on a street with three shops.', 'Show me a walk it found.'],
+    why='“On most streets” is where this bug came from. Repeats are where shrinking gets tricky, so that’s where the test should look.', tip='Ask your agent for the worst case, then ask it to test that one.'),
+  fix=dict(say='Done, and it’s 5 ms on every street I tried. The comparison is still running, but it looks good so far!',
+    code=['def one_walk(street, errands):', '  need, missing = Counter(errands), len(errands)', '  start, best = 0, INF', '  for end, shop in enumerate(street):', '    if need[shop] > 0: missing -= 1', '    need[shop] -= 1', '    while missing == 0:', '      best = min(best, end - start + 1)', '      need[street[start]] += 1', '      missing += 1', '      start += 1', '  return best'],
+    ok=False, why='Dropping a spare bakery counts as losing the bread, so it stops shrinking too soon. missing should go up only if need is now above zero. And “still running” isn’t proof.'))
 
-class ReportFailed(Exception): pass
-class TimedOut(Exception): pass
-ENV = {'ReportFailed': ReportFailed, 'TimedOut': TimedOut}
-GOOD = ['def wait_for_report(job):', '  started, wait = now(), 1', '  while now() - started < 600:', '    status = api.status(job)', '    if status == "done":', '      return api.download(job)', '    if status == "failed":', '      raise ReportFailed(job)', '    sleep(wait)', '    wait = min(wait * 2, 30)', '  raise TimedOut(job)']
+import itertools
+from collections import Counter
+ENV = {'Counter': Counter}
+GOOD = [x if x.strip() != 'missing += 1' else '      if need[street[start]] > 0: missing += 1' for x in P['fix']['code']]
 
-def run(e, ready, end='done'):
-    clock, calls = [0], [0]
-    class API:
-        def status(self, job): calls[0] += 1; return end if clock[0] >= ready else 'running'
-        def download(self, job): return 'pdf'
-    def sleep(s): clock[0] = round(clock[0] + s, 4)
-    e.update(api=API(), now=lambda: clock[0], sleep=sleep)
-    try: got = e['wait_for_report'](1)
-    except (ReportFailed, TimedOut) as x: got = type(x).__name__
-    return got, calls[0], clock[0]
-
-def work(e, n):
-    got, calls, _ = run(e, n); assert got == 'pdf'; return calls
-
-def healthy(e):
-    got, _, clock = run(e, 5, 'failed')
-    return work(e, 60) == 7 and got == 'ReportFailed' and clock < 40 and run(e, 9999)[0] == 'TimedOut'
+def spans(t, want): return [list(range(i, j)) for i in range(len(t)) for j in range(i + 1, len(t) + 1) if want <= set(t[i:j])]
+def healthy(e): return all(e['one_walk'](list(t), list('ABC')) == min(map(len, spans(t, set('ABC'))), default=float('inf')) for n in range(8) for t in itertools.product('ABC', repeat=n))
+def hand():
+    s = spans(P['hands']['c'], set('💊🥖📮')); top = [r for r in s if len(r) == min(map(len, s))]; assert len(top) == 1; return top[0]
+def slow(n): return n * (n + 1) // 2
+def fast(n): return 2 * n

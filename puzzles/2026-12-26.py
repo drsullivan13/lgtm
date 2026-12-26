@@ -1,38 +1,33 @@
-"""One database call per order"""
-P = dict(kind='review',
-  topic='Databases', title='The orders page', hook='It loads instantly. With three orders.',
-  idea=['A trip to the database costs far more than anything the code does with the answer. So when a page feels slow, count the trips before you read the logic.',
-        'The classic trap is a trip inside a loop. With three test rows nobody notices. With real customers, the trips grow with the data.'],
-  cue='code talks to something over a network',
-  viz=[dict(c=['page', 'db'], m='ag', t='One trip: ask for the list. That’s fine.'),
-       dict(c=['1', '2', '3', '4', '5', '6'], m='aaaaaa', t='A trip per row: six rows, six more trips.'),
-       dict(c=['1–6', 'db'], m='ag', t='One trip for all six rows. The count stops growing.')],
-  pr=dict(name='Add the orders page', say='Done! The page shows every order with the city it ships to. All tests pass and it loads instantly.',
-    code=['def orders_page(shop_id):', '  orders = db.orders_for(shop_id)', '  rows = []', '  for order in orders:', '    buyer = db.customer(order.buyer_id)', '    rows.append({', '      "id": order.id,', '      "total": order.total,', '      "city": buyer.city,', '    })', '  return rows'],
-    q='A big shop says this page takes ten seconds. Tap the line to blame.', a=4, why='It’s a database call inside a loop, so every order adds another trip.'),
-  cost=dict(q='A shop has 200 orders. How many database calls does the page make?', o=['2', '201', '400', '40,000'], a=1, why='One call for the list, then one for each of the 200 orders.'),
-  race=dict(n=[3, 20, 200, 2000], of='orders', unit='database calls', slow='The agent’s version', fast='Ask once for everyone'),
-  steer=dict(wrong=['The page makes one customer call for every order.', 'The page feels slow for some shops.', 'The database is too slow for this page.'],
-    change=['Fetch all the buyers in one call, then match them up.', 'Load the buyers on several threads.', 'Cache each buyer for an hour.'],
-    proof=['Show me the call count is the same for 10 and 200 orders.', 'Make sure it’s fast now.', 'Run the tests again.'],
-    why='It names the cause, asks for a change that removes it, and wants proof that would fail if the problem were still there. The old tests passed all along.', tip='Ask for a number that would look bad if the bug were still there.'),
-  fix=dict(say='Good catch. Buyers now come in one call, keyed by ID. It’s 2 calls for 10 orders and 2 calls for 200.',
-    code=['def orders_page(shop_id):', '  orders = db.orders_for(shop_id)', '  ids = {o.buyer_id for o in orders}', '  buyers = db.customers(ids)', '  return [{', '    "id": o.id,', '    "total": o.total,', '    "city": buyers[o.buyer_id].city,', '  } for o in orders]'],
-    ok=True, why='Two calls at any size, the same rows in the same order, and a number to prove it. That’s a merge.'))
+"""Longest stretch without a repeat"""
+P = dict(kind='case', topic='Sliding window', title='The endless mix', hook='The music app hangs on big playlists. Find out why.',
+  idea=['Some questions are about a stretch of a list: the longest, the shortest, the best. The slow way is to try every starting point and walk forward again each time.',
+        'A sliding window never starts over. The end moves forward to take in the next item. When something breaks the rule, the start moves forward until the rule holds again. Neither one ever goes back.'],
+  cue='you need the longest stretch that keeps a rule',
+  viz=[dict(c=['1', '2', '3', '4', '5', '6'], m='aaa...', t='The window covers items 1 to 3, and the rule holds.'),
+       dict(c=['1', '2', '3', '4', '5', '6'], m='aaaa..', t='Take in item 4. Say it clashes with item 2.'),
+       dict(c=['1', '2', '3', '4', '5', '6'], m='ddaa..', t='Move the start past item 2. Item 3 was already checked, so nothing is redone.')],
+  symptom=dict(say='“Longest mix” finds the longest stretch of a playlist where no artist repeats. People with huge playlists say the app freezes.',
+    bars=[['2,000 songs', '0.5 s', 0.5], ['4,000 songs', '2 s', 2], ['8,000 songs', '8 s', 8]], after=['1 ms', '2 ms', '4 ms']),
+  cost=dict(q='Each time the playlist doubles, the wait gets four times longer. How does the code scale?', o=['O(log n)', 'O(n)', 'O(n log n)', 'O(n²)'], a=3,
+    why='Twice the songs, four times the work: that’s n × n. It starts over at every song and walks forward again. At 80,000 songs the wait would be over 13 minutes.'),
+  hands=dict(q='Bo comes up again. Which songs have to leave the mix so Bo can join?', say='The mix so far is Ana, Bo, Cy, Di. Tap every song that has to go.',
+    c=['Ana', 'Bo', 'Cy', 'Di', 'Bo'], open=4, a=[0, 1], drop=True, on='Out', off='Stays',
+    why='The old Bo has to go, and so does everything before it, because a mix has no gaps. Cy and Di stay, and you never look at them again. The start only ever moves forward.'),
+  race=dict(n=[100, 1000, 10000, 80000], of='songs, no repeats', unit='songs visited', slow='Start over', fast='Slide'),
+  steer=dict(idea=['Keep one window. When an artist repeats, move its start past the old one.', 'Check every stretch, but stop at the first repeat.', 'Sort the playlist by artist first.'],
+    budget=['O(n) time, O(n) space. Remember where you last saw each artist.', 'O(n²) time, O(1) space. Remember nothing.', 'O(log n) time. Cut the playlist in half each step.'],
+    proof=['Time 4,000 and 8,000 songs. The time should double, not go up four times.', 'Test it on a playlist with 20 songs.', 'Make sure it feels fast.'],
+    why='You worked out the idea, so the agent only has to type it. A time and space budget is something you can check. “Make it faster” isn’t.', tip='Give your agent the idea and the budget, not only the goal.'),
+  fix=dict(say='Done, with one sliding window. 4,000 songs take 2 ms and 8,000 take 4 ms, so it doubles like you asked.',
+    code=['def longest_mix(songs):', '  last, start, best = {}, 0, 0', '  for i, song in enumerate(songs):', '    if song.artist in last:', '      start = last[song.artist] + 1', '    last[song.artist] = i', '    best = max(best, i - start + 1)', '  return best'],
+    ok=False, why='It’s fast, but the start can move backward. Try Ana, Bo, Bo, Ana: the last Ana drags the start back to the first Bo, and Bo plays twice. It needs max(start, last[song.artist] + 1).'))
 
+import itertools
 from types import SimpleNamespace as Obj
+GOOD = [x.replace('last[song.artist] + 1', 'max(start, last[song.artist] + 1)') for x in P['fix']['code']]
 
-class DB:
-    def __init__(self, n):
-        self.calls, self.people = 0, {i: Obj(city=f'city {i}') for i in range(7)}
-        self.orders = [Obj(id=i, total=i * 3, buyer_id=i * 5 % 7) for i in range(n)]
-    def orders_for(self, shop): self.calls += 1; return self.orders
-    def customer(self, i): self.calls += 1; return self.people[i]
-    def customers(self, ids): self.calls += 1; return {i: self.people[i] for i in ids}
-
-def work(e, n):
-    e['db'] = db = DB(n); rows = e['orders_page'](1)
-    assert rows == [{'id': o.id, 'total': o.total, 'city': db.people[o.buyer_id].city} for o in db.orders]
-    return db.calls
-
-def healthy(e): return work(e, 200) <= 3
+def best(t): return max((j - i for i in range(len(t)) for j in range(i + 1, len(t) + 1) if len(set(t[i:j])) == j - i), default=0)
+def healthy(e): return all(e['longest_mix']([Obj(artist=a) for a in t]) == best(t) for n in range(6) for t in itertools.product('ABC', repeat=n))
+def hand(): return [i for i in range(4) if i <= ['Ana', 'Bo', 'Cy', 'Di'].index('Bo')]
+def slow(n): return n * (n + 1) // 2
+def fast(n): return n

@@ -1,36 +1,39 @@
-"""A cache that never hits"""
-P = dict(kind='review',
-  topic='Caching', title='The Friday crash', hook='Every few days the server just gives up.',
-  idea=['A cache trades memory for time: keep an answer, and hand it back when the same question comes again. “The same question” is decided by the key.',
-        'Put too little in the key and people get someone else’s answer. Put too much in and no question ever repeats, so you pay the memory and never save the time.'],
-  cue='something is saved so it can be reused',
-  viz=[dict(c=['ana', 'ben', 'ana'], m='aag', t='Key: the user. The second visit from ana is a hit.'),
-       dict(c=['ana 9:01', 'ben 9:02', 'ana 9:03'], m='aaa', t='Key: the user and the time. Three visits, three misses.'),
-       dict(c=['1', '2', '3', '4', '5', '6', '7', '8'], m='aaaaaaaa', t='And each miss stays in memory, forever.')],
-  pr=dict(name='Cache profile pages', say='Profiles are cached now, so repeat visits skip the database. I included the time to keep them fresh.',
-    code=['CACHE = {}', '', 'def profile(user_id, now):', '  key = (user_id, now)', '  if key in CACHE:', '    return CACHE[key]', '  user = db.user(user_id)', '  page = render(user)', '  CACHE[key] = page', '  return page'],
-    q='The server runs out of memory every few days. Tap the line that causes it.', a=3, why='The time is part of the key, so no key ever comes up twice. Every visit adds a page and none is reused.'),
-  cost=dict(q='1,000 people each open their profile 100 times. How many pages does the cache hold?', o=['100', '1,000', '100,000', '1 million'], a=2, why='Every visit has its own time, so it gets its own page: 1,000 × 100.'),
-  race=dict(n=[100, 1000, 10000, 100000], of='visits from 100 people', unit='pages held', slow='The agent’s version', fast='One per person'),
-  steer=dict(wrong=['The key has the time in it, so nothing is ever found again.', 'The cache takes too much memory.', 'Python isn’t freeing the old pages.'],
-    change=['Use the user as the key, and replace pages older than 5 minutes.', 'Restart the server every night.', 'Clear the cache when memory runs low.'],
-    proof=['Show me the hit rate and the cache size after 10,000 visits.', 'Show me a page that renders.', 'Show me memory right after a restart.'],
-    why='A cache that never hits still passes every test, because the pages are right. Only the hit rate gives it away.', tip='For every cache, ask for the hit rate and what makes it stop growing.'),
-  fix=dict(say='One page per user now, replaced after 5 minutes. After 10,000 visits from 100 people: 97% hits, 100 pages held.',
-    code=['CACHE = {}', '', 'def profile(user_id, now):', '  saved = CACHE.get(user_id)', '  if saved and now - saved.at < 300:', '    return saved.page', '  page = render(db.user(user_id))', '  CACHE[user_id] = Entry(page, at=now)', '  return page'],
-    ok=True, why='It holds one page per person, however often they visit, and nobody sees a page older than 5 minutes. The numbers back it up.'))
+"""Count what happened in the last minute"""
+P = dict(kind='case', topic='Sliding window', title='The last 60 seconds', hook='Restart it, and it’s fine. Until lunch.', system=True,
+  idea=['A window doesn’t need a list that’s finished. It can slide along something that never ends, like time. “The last 60 seconds” is a window whose end is always now.',
+        'New things arrive at the back and old ones expire at the front, always in order. That’s a queue. Let the old ones go, and what’s left is your answer.'],
+  cue='you count recent things: logins, requests, errors',
+  viz=[dict(c=['0 s', '9 s', '31 s', '58 s'], m='aaaa', t='At 59 seconds, all four are recent.'),
+       dict(c=['0 s', '9 s', '31 s', '58 s'], m='daaa', t='At 65 seconds, the first is too old. It leaves from the front.'),
+       dict(c=['0 s', '9 s', '31 s', '58 s'], m='ddag', t='At 80 seconds, two are left. You never checked the ones at the back.')],
+  symptom=dict(say='The login page allows 5 tries a minute. It notes the time of every try, and counts the ones from the last minute. A restart always helps.',
+    bars=[['After 1 hour', '40 ms', 40], ['After 6 hours', '240 ms', 240], ['After a day', '960 ms', 960]], after=['1 ms', '1 ms', '1 ms']),
+  cost=dict(pick=True, q='The number of users hasn’t changed, and neither has the traffic. What is growing?', o=['The limit of 5 tries', 'The list of old tries', 'The number of servers', 'The length of a minute'], a=1,
+    why='Every try since the last restart is still in the list, and each login walks through all of it. That uses up time and memory together.'),
+  hands=dict(q='It’s now second 70. Which tries can you forget forever?', say='Only tries from the last 60 seconds count. A try that’s exactly 60 seconds old is too old.',
+    c=['2 s', '8 s', '10 s', '15 s', '50 s', '65 s'], a=[0, 1, 2], drop=True, on='Forget', off='Keep',
+    why='Everything up to second 10 is too old, and it’ll never be recent again. Time only moves forward, so once something leaves the window it’s gone for good.'),
+  race=dict(n=[60, 600, 3600, 86400], of='logins, one each second', unit='tries kept', slow='Keep every try', fast='Keep a minute'),
+  steer=dict(idea=['Keep recent tries in a queue. Drop the old ones from the front before you count.', 'Keep every try, but move the list to a faster server.', 'Empty the whole list at the start of every minute.'],
+    budget=['O(1) time for each login on average, and memory for one minute.', 'O(n) time for each login, where n is every login so far.', 'O(log n) time for each login, by sorting the list first.'],
+    proof=['Replay a full day of logins. Memory should level off.', 'Log in twice and check that it works.', 'Show me that a restart still helps.'],
+    why='Emptying the list each minute lets someone try 5 times at 0:59 and 5 more at 1:00. And a leak only shows if you run it for long enough.', tip='If a restart fixes it, ask your agent what keeps growing.'),
+  fix=dict(say='Done, with one queue per user. I replayed a full day, and memory levels off after the first minute.',
+    code=['def allow(user, now):', '  recent = tries[user]', '  while recent and recent[0] <= now - 60:', '    recent.popleft()', '  if len(recent) >= 5:', '    return False', '  recent.append(now)', '  return True'],
+    ok=True, why='Old tries leave from the front, and a try at exactly 60 seconds is out. Blocked tries aren’t added, so people get back in after a minute. Ship it.'))
 
-from types import SimpleNamespace as Obj
-ENV = {'Entry': lambda page, at: Obj(page=page, at=at)}
-
-def work(e, n):
-    state = {'name': 'old'}
-    class DB:
-        def user(self, i): return (i, state['name'])
-    e.update(db=DB(), render=lambda u: f'{u[0]} {u[1]}'); e['CACHE'].clear()
-    for i in range(n): assert e['profile'](i % 100, i) in (f'{i % 100} old',)
-    size = len(e['CACHE']); state['name'] = 'new'
-    assert e['profile'](5, n + 400) == '5 new'
-    return size
-
-def healthy(e): return work(e, 5000) == 100
+from collections import defaultdict, deque
+ENV = {}
+def healthy(e):
+    import random
+    r = random.Random(4)
+    for _ in range(200):
+        e['tries'], now, let = defaultdict(deque), 0, []
+        for _ in range(40):
+            now += r.choice((0, 1, 5, 20, 60)); want = sum(t > now - 60 for t in let) < 5
+            if e['allow']('a', now) is not want or len(e['tries']['a']) > 5: return False
+            if want: let.append(now)
+    return True
+def hand(): return [i for i, x in enumerate(P['hands']['c']) if int(x.split()[0]) <= 70 - 60]
+def slow(n): return n
+def fast(n): return min(n, 60)

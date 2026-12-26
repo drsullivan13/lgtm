@@ -31,15 +31,19 @@ const save = () => keep(KEY, S);
 let shelf = {};
 try { shelf = JSON.parse(localStorage.getItem(SHELF)) ?? {}; } catch { /* Download them again. */ }
 
-/** Gets the puzzle for a day: 'ready', 'offline', or 'update' when the app is too old for it. */
+const begun = day => shelf[day] && (entry(day) || S.daily?.day === day && started(S.daily));
+/** Gets the puzzle for a day: 'ready', 'offline', or 'update' when the app is too old for it.
+    Until someone starts a puzzle, this looks for a corrected one. */
 async function load(day) {
-  if (shelf[day]) return 'ready';
+  const had = shelf[day] ? 'ready' : 'offline';
+  if (begun(day)) return had;
   let p;
   try {
     const r = await fetch(`daily/${iso(day)}.json`, { cache: 'no-cache' });
     if (r.ok) p = await r.json();
-    else if (r.status !== 404) return 'offline';
-  } catch { return 'offline'; }
+    else if (r.status !== 404) return had;
+  } catch { return had; }
+  if (begun(day) || cur && !cur.practice && cur.day === day && view !== 'home') return had; // They started while it was loading.
   // If a day was missed, everyone gets the same lesson from the library.
   if (!p) { const i = no(day) % LESSONS.length, l = LESSONS[(i + LESSONS.length) % LESSONS.length]; p = { ...l, v: 1, kind: 'build', topic: UNITS[l.unit], race: tabled(LESSONS.indexOf(l)), spare: true }; }
   if (p.v !== 1 || !KINDS[p.kind]) return 'update';
@@ -61,17 +65,18 @@ const streak = () => engine.streak(allDays(), today());
 const best = id => Math.max(-1, ...S.runs.filter(r => r[0] === id).map(r => r[1]));
 const nextId = () => engine.pick(S.runs.slice(-100), LESSONS.length);
 
+const draw = p => p.kind === 'case' ? { hands: [], held: [], sends: [], pick: [null, null, null], verdict: null } : { find: [], sends: [], pick: [null, null, null], verdict: null };
 function begin(id) {
   const day = today(), practice = id !== undefined;
   if (!practice && S.daily?.day === day) { cur = S.daily; return; }
   const seed = practice ? id * 101 + day : no(day) * 101;
   cur = { day, practice, stage: 0, cost: [] };
   if (practice) cur.id = id;
-  if (content(cur).kind === 'review') Object.assign(cur, { find: [], sends: [], pick: [null, null, null], verdict: null });
+  if (content(cur).kind !== 'build') Object.assign(cur, draw(content(cur)));
   else Object.assign(cur, { slots: [null, null, null, null, null], next: 0, tries: [], steer: [], bank: engine.shuffle(seed, 8), opts: engine.shuffle(seed + 7, 4) });
   if (!practice) { S.daily = cur; save(); }
 }
-const started = c => c && (c.stage > 0 || c.tries?.length > 0 || c.find?.length > 0 || c.slots?.some(x => x !== null));
+const started = c => c && (c.stage > 0 || c.cost.length > 0 || c.tries?.length > 0 || c.find?.length > 0 || c.held?.length > 0 || c.slots?.some(x => x !== null));
 
 // What each round came to: the try it was solved on, or 0.
 const at = (picks, a) => picks.indexOf(a) + 1;
@@ -93,6 +98,12 @@ const KINDS = {
     solved: (c, p) => [at(c.find, p.pr.a), at(c.cost, p.cost.a), c.sends.findIndex(s => same(s, right(p))) + 1, c.verdict === p.fix.ok ? 1 : 0],
     tries: [4, 2, 3, 1], used: c => [c.find.length, c.cost.length, c.sends.length, c.verdict === null ? 0 : 1],
     score: s => engine.reviewScore(...s),
+  },
+  case: {
+    rounds: [cost, hands, comment, verdict], names: ['Read the signs', 'Work it out', 'Brief your agent', 'Merge it?'],
+    solved: (c, p) => [at(c.cost, p.cost.a), c.hands.findIndex(h => h.length === p.hands.a.length && same(h, p.hands.a)) + 1, c.sends.findIndex(s => same(s, right(p))) + 1, c.verdict === p.fix.ok ? 1 : 0],
+    tries: [2, 3, 3, 1], used: c => [c.cost.length, c.hands.length, c.sends.length, c.verdict === null ? 0 : 1],
+    score: ([cost, hands, ask, verdict]) => engine.reviewScore(hands, cost, ask, verdict),
   },
 };
 const solved = (c, p) => KINDS[p.kind].solved(c, p);
@@ -122,7 +133,7 @@ const views = {
       : got !== 'ready' ? `<h1 tabindex="-1">${{ loading: 'One moment', offline: 'No puzzle yet', update: 'Time to update' }[got]}</h1><p>${{ loading: 'Getting today’s puzzle.', offline: 'Today’s puzzle didn’t load. Check your connection and try again. The lessons below work offline.', update: `Today’s puzzle needs a newer ${NAME}. Update it, then come back.` }[got]}</p>${got === 'offline' ? '<div class="go"><button class="btn" data-do="again">Try again</button></div>' : ''}`
       : `<h1 tabindex="-1">${esc(p.title)}</h1><p>${esc(p.hook)}</p><div class="go">${mid
         ? '<button class="btn" data-do="daily">Continue</button><button class="btn line" data-do="lesson">Read the lesson</button>'
-        : `<button class="btn" data-do="daily">${p.kind === 'review' ? 'Start the review' : 'Start building'}</button><button class="btn line" data-do="lesson">Read the lesson first</button>`}</div>`;
+        : `<button class="btn" data-do="daily">${{ case: 'Look into it', review: 'Start the review', build: 'Start building' }[p.kind]}</button><button class="btn line" data-do="lesson">Read the lesson first</button>`}</div>${p.kind === 'case' ? `<p class="pattern">This week’s pattern: ${esc(p.topic)}</p>` : ''}`;
     return `<header class="hero"><div class="wrap top"><span>${NAME} #${no(day)}</span><span>${run ? `${days(run)} in a row` : date(day, { weekday: 'long', month: 'long', day: 'numeric' })}</span></div>
       ${sun(lit, view === 'home' ? '' : 'rise')}<div class="talk"><div class="wrap">${talk}</div></div></header>
     ${S.log.length ? `<section><div class="wrap"><div class="head"><h2>Your last seven days</h2><button class="more" data-do="history">History</button></div>
@@ -186,10 +197,10 @@ const plain = (lines, hot = -1, cls = '') => `<div class="code small">${lines.ma
 const built = p => p.code.map(([d, x]) => '  '.repeat(d) + (typeof x === 'number' ? p.tiles[x] : x));
 
 function answers(p) {
-  const review = p.kind === 'review';
-  return `${review ? `${plain(p.pr.code, p.pr.a, 'hot')}<p>${esc(p.pr.why)}</p>` : plain(built(p))}
+  const review = p.kind !== 'build';
+  return `${p.hands ? `<p>${esc(p.hands.why)}</p>` : review ? `${plain(p.pr.code, p.pr.a, 'hot')}<p>${esc(p.pr.why)}</p>` : plain(built(p))}
     <h3>${esc(p.cost.q)}</h3><p><b>${esc(p.cost.o[p.cost.a])}.</b> ${esc(p.cost.why)}</p>
-    ${review ? `<h3>What to tell your agent</h3><p>${p.steer.parts.map(x => esc(x.o[x.a])).join(' ')}</p><h3>The second version</h3>${plain(p.fix.code)}<p><b>${p.fix.ok ? 'Merge it.' : 'Don’t merge it yet.'}</b> ${esc(p.fix.why)}</p>`
+    ${review ? `<h3>What to tell your agent</h3><p>${p.steer.parts.map(x => esc(x.o[x.a])).join(' ')}</p><h3>${p.kind === 'case' ? 'What your agent wrote' : 'The second version'}</h3>${plain(p.fix.code)}<p><b>${p.fix.ok ? 'Merge it.' : 'Don’t merge it yet.'}</b> ${esc(p.fix.why)}</p>`
       : `<h3>${esc(p.steer.q)}</h3><p>${p.steer.code ? `<code>${esc(p.steer.code[p.steer.a].trim())}</code>` : esc(p.steer.o[p.steer.a])}</p><p>${esc(p.steer.why)}</p>`}`;
 }
 
@@ -207,17 +218,37 @@ function find(c, p) {
     </div>${done ? dock('Next: what does it cost?', 'stage') : ''}`;
 }
 
+// Case, round 1 starts from what people see, not from the code.
+const signs = x => `<div class="msg"><h3>Your app, this morning</h3><p>${esc(x.say)}</p></div><div class="signs">${x.bars.map(([n, t, v]) => `<div><span>${n}</span><i style="--w:${v / x.bars.at(-1)[2]}"></i><b>${t}</b></div>`).join('')}</div>`;
+
+/** The payoff: the same chart as in round 1, after the fix. */
+const recovery = p => `<div class="note"><h2>${p.fix.ok ? 'Your app, an hour later' : 'Your app, with that fixed'}</h2><div class="signs well">${p.symptom.bars.map(([n, t, v], i) => `<div><span>${n}</span><i style="--w:${v / p.symptom.bars.at(-1)[2]}"></i><b>${p.symptom.after[i]}</b><s>${t}</s></div>`).join('')}</div></div>`;
+
+// Case, round 2: do one step of the algorithm by hand.
+function hands(c, p) {
+  const h = p.hands, done = over(c, p), won = solved(c, p)[1] > 0, last = c.hands.at(-1), left = 3 - c.hands.length;
+  return `${bar('Work it out', c, p)}<div class="wrap page"><h1 tabindex="-1" class="ask">${esc(h.q)}</h1><p class="soft">${esc(h.say)}</p>
+    <div class="line-up ${h.c.length > 6 ? 'many' : ''}" style="--n:${h.c.length}">${h.c.map((x, i) => {
+      if (i === h.open) return `<div class="song new"><b>${esc(x)}</b><small>Next</small></div>`;
+      const mine = h.a.includes(i), on = c.held.includes(i), look = done ? (mine === !h.drop ? 'stay' : 'gone') : on ? 'on' : '';
+      return `<button class="song ${look} ${h.drop ? 'cut' : ''}" data-do="hold" data-v="${i}" aria-pressed="${on}" ${done ? 'disabled' : ''}><b>${esc(x)}</b><small>${done ? (mine ? h.on : h.off) : on ? h.on : i + 1}</small></button>`;
+    }).join('')}</div>
+    ${done ? `<div class="note"><h2>${won ? ['That’s the whole trick', 'Now you see it', 'Got there'][c.hands.length - 1] : 'Here’s how it goes'}</h2><p>${esc(h.why)}</p></div>${raceBox(p.race, false)}`
+      : last ? `<p class="soft">${last.every(x => h.a.includes(x)) ? 'Right so far, but there’s more.' : h.a.every(x => last.includes(x)) ? 'You have them all, and some you don’t need.' : 'Not quite.'} ${left === 1 ? 'Last try.' : 'Two tries left.'}</p>` : '<p class="soft">You have three tries.</p>'}
+    </div>${done ? dock('Next: brief your agent', 'stage') : dock('Check it', 'try', !c.held.length)}`;
+}
+
 // Review, round 3: put together the comment that gets it fixed.
-const PARTS = ['Say what’s wrong', 'Say what to change', 'Ask for proof'];
+const PARTS = { review: ['Say what’s wrong', 'Say what to change', 'Ask for proof'], case: ['Give it the idea', 'Set the budget', 'Ask for proof'] };
 function comment(c, p) {
   const { parts, why } = p.steer, done = over(c, p), last = c.sends.at(-1), left = 3 - c.sends.length;
-  if (done) return `${bar('Tell your agent', c, p)}<div class="wrap page"><h1 tabindex="-1" class="ask">${['A perfect review comment', 'Second draft, much clearer', 'Third draft, but it lands'][c.sends.length - 1]}</h1>
+  if (done) return `${bar(KINDS[p.kind].names[2], c, p)}<div class="wrap page"><h1 tabindex="-1" class="ask">${[p.kind === 'case' ? 'A brief it can’t misread' : 'A perfect review comment', 'Second draft, much clearer', 'Third draft, but it lands'][c.sends.length - 1]}</h1>
     <div class="msg mine"><h3>You</h3>${parts.map(x => `<p>${esc(x.o[x.a])}</p>`).join('')}</div>
     <div class="tries">${c.sends.map(s => squares(s.map((x, i) => x === parts[i].a ? 2 : 0))).join('')}</div>
     <div class="note"><h2>Why it works</h2><p>${esc(why)}</p></div></div>${dock('Next: read the reply', 'stage')}`;
-  return `${bar('Tell your agent', c, p)}<div class="wrap page"><h1 tabindex="-1" class="ask">Write the comment that gets it fixed</h1>
+  return `${bar(KINDS[p.kind].names[2], c, p)}<div class="wrap page"><h1 tabindex="-1" class="ask">${p.kind === 'case' ? 'Brief your agent' : 'Write the comment that gets it fixed'}</h1>
     <p class="soft">${last ? `${last.filter((x, i) => x === parts[i].a).length} of 3 right. ${left === 1 ? 'Last try.' : 'Two tries left.'}` : 'Pick one from each. You have three tries.'}</p>
-    ${parts.map((x, i) => { const hit = c.sends.some(s => s[i] === x.a); return `<fieldset class="part"><legend>${PARTS[i]}</legend>${x.o.map((o, j) => {
+    ${parts.map((x, i) => { const hit = c.sends.some(s => s[i] === x.a); return `<fieldset class="part"><legend>${PARTS[p.kind][i]}</legend>${x.o.map((o, j) => {
       const out = !hit && c.sends.some(s => s[i] === j) || hit && j !== x.a;
       return `<button class="opt ${hit && j === x.a ? 'yes' : out ? 'no' : c.pick[i] === j ? 'on' : ''}" data-do="pick" data-v="${i * 3 + j}" aria-pressed="${c.pick[i] === j}" ${hit || out ? 'disabled' : ''}><span>${esc(o)}</span>${hit && j === x.a ? '✓' : out && !hit ? '×' : ''}</button>`;
     }).join('')}</fieldset>`; }).join('')}</div>${dock('Send to your agent', 'post', c.pick.some(x => x === null))}`;
@@ -228,7 +259,7 @@ function verdict(c, p) {
   const { fix } = p, done = over(c, p), won = c.verdict === fix.ok;
   return `${bar('Merge it?', c, p)}<div class="wrap page"><div class="msg"><h3>Your agent replied</h3><p>${esc(fix.say)}</p></div>
     <div class="stamped ${done ? 'done' : ''}">${plain(fix.code)}${done ? `<b class="stamp ${c.verdict ? 'ok' : 'nope'}">${c.verdict ? NAME : 'Not yet'}</b>` : ''}</div>
-    ${done ? `<div class="note" aria-live="polite"><h2 tabindex="-1">${won ? (fix.ok ? 'Good call. Ship it' : 'Good thing you looked twice') : fix.ok ? 'This one was ready' : 'That just went to production'}</h2><p>${esc(fix.why)}</p></div>`
+    ${done ? `<div class="note" aria-live="polite"><h2 tabindex="-1">${won ? (fix.ok ? 'Good call. Ship it' : 'Good thing you looked twice') : fix.ok ? 'This one was ready' : 'That just went to production'}</h2><p>${esc(fix.why)}</p></div>${p.symptom ? recovery(p) : ''}`
       : '<h1 tabindex="-1" class="ask">Is it ready to merge?</h1><p class="soft">You get one shot. Agents can fix one thing and break another.</p>'}
     </div>${done ? dock('See your score', 'stage') : `<div class="dock"><div class="wrap two"><button class="btn line" data-do="judge" data-v="0">Not yet</button><button class="btn go-green" data-do="judge" data-v="1">👍 ${NAME}</button></div></div>`}`;
 }
@@ -259,11 +290,11 @@ function build(c, l) {
 
 function cost(c, p) {
   const q = p.cost, done = over(c, p), last = c.cost.at(-1), review = p.kind === 'review';
-  return `${bar('Price it', c, p)}<div class="wrap page">${review ? plain(p.pr.code, p.pr.a, 'hot') : plain(built(p))}
+  return `${bar(p.kind === 'case' ? 'Read the signs' : 'Price it', c, p)}<div class="wrap page">${p.kind === 'case' ? signs(p.symptom) : review ? plain(p.pr.code, p.pr.a, 'hot') : plain(built(p))}
     <h1 tabindex="-1" class="ask">${esc(q.q)}</h1>
-    <div class="opts scale">${q.o.map((o, i) => option('cost', i, esc(o), c.cost, q.a, done, i < q.a ? 'More than this' : 'Less than this')).join('')}</div>
-    ${done ? `<div class="note"><h2>${last === q.a ? 'That’s it' : `It’s ${esc(q.o[q.a])}`}</h2><p>${esc(q.why)}</p></div>${raceBox(p.race, review)}` : `<p class="soft">${c.cost.length ? 'One try left.' : 'Two tries.'}</p>`}
-    </div>${done ? dock(review ? 'Next: tell your agent' : 'Next: check your agent', 'stage') : ''}`;
+    <div class="opts scale">${q.o.map((o, i) => option('cost', i, esc(o), c.cost, q.a, done, q.pick ? '×' : i < q.a ? 'More than this' : 'Less than this')).join('')}</div>
+    ${done ? `<div class="note"><h2>${last === q.a ? 'That’s it' : `It’s ${esc(q.o[q.a])}`}</h2><p>${esc(q.why)}</p></div>${p.kind === 'case' ? '' : raceBox(p.race, review)}` : `<p class="soft">${c.cost.length ? 'One try left.' : 'Two tries.'}</p>`}
+    </div>${done ? dock(p.kind === 'case' ? 'Next: work out a better way' : review ? 'Next: tell your agent' : 'Next: check your agent', 'stage') : ''}`;
 }
 
 const option = (kind, i, text, picks, a, done, hint) => {
@@ -291,6 +322,15 @@ function runRace() {
   requestAnimationFrame(step);
 }
 
+/** Starts the race when it scrolls into view. */
+const watchRace = () => { if (!calm()) seen('#lanes', runRace); };
+/** Does something once, when an element scrolls into view. */
+function seen(sel, then) {
+  const el = app.querySelector(sel); if (!el) return;
+  const eye = new IntersectionObserver(([e]) => { if (e.isIntersecting) { eye.disconnect(); then(el); } }, { threshold: .7, rootMargin: '0px 0px -80px' });
+  eye.observe(el);
+}
+
 function steer(c, l) {
   const q = l.steer, done = over(c, l), won = c.steer.includes(q.a);
   const list = q.code ? `<div class="lines">${q.code.map((o, i) => option('steer', i, `<code style="padding-left:${o.search(/\S/)}ch">${esc(o.trim())}</code>`, c.steer, q.a, done)).join('')}</div>`
@@ -307,16 +347,16 @@ const verdictFor = score => VERDICTS.find(v => score >= v[0])[1];
 function shareText() {
   const c = cur, p = content(c), s = solved(c, p), total = points(c, p), run = streak(), r = p.race;
   const priced = ['Sent the cloud bill to finance', 'Priced it first try', 'Priced it on the second guess'][s[1]];
-  const rows = p.kind === 'review' ? [
-    `🔍 ${c.find.map(x => HEAT[engine.near(x, p.pr.a)]).join('')}`,
-    `💸 ${c.cost.map(x => x === p.cost.a ? '🟩' : '⬛').join('')}`,
+  const rows = p.kind !== 'build' ? [
+    ...(p.kind === 'case' ? [`🧠 ${c.hands.map(h => solved({ ...c, hands: [h] }, p)[1] ? '🟩' : h.some(x => p.hands.a.includes(x)) ? '🟨' : '⬛').join('')}`] : [`🔍 ${c.find.map(x => HEAT[engine.near(x, p.pr.a)]).join('')}`]),
+    `${p.kind === 'case' ? '📈' : '💸'} ${c.cost.map(x => x === p.cost.a ? '🟩' : '⬛').join('')}`,
     `💬 ${c.sends.map(x => x.map((y, i) => y === p.steer.parts[i].a ? '🟩' : '⬛').join('')).join(' ')}`,
     `🚢 ${s[3] ? (p.fix.ok ? 'Shipped it' : 'Blocked a sneaky bug') : p.fix.ok ? 'Blocked perfectly good code' : 'Shipped a sneaky bug'}`, '',
   ] : [...marks(c).map(m => m.map(x => SHARE[x]).join('')), '', `💸 ${priced}`,
     `🤖 ${['Let the agent merge to main', 'Caught the agent red-handed', 'Caught the agent on a second look'][s[2]]}`];
   const name = c.practice || c.day < FIRST ? NAME : `${NAME} #${no(c.day)}`;
   return [`${total >= 60 ? '👍' : '👀'} ${name} ${p.title}`, `${total}/100 “${verdictFor(total)}”`, '', ...rows,
-    `⚡ ${num(r.a.at(-1))} ${r.unit} down to ${num(r.b.at(-1))}`,
+    p.symptom ? `📉 ${p.symptom.bars.at(-1)[1]} down to ${p.symptom.after.at(-1)}` : `⚡ ${num(r.a.at(-1))} ${r.unit} down to ${num(r.b.at(-1))}`,
     ...(!c.practice && c.day === today() && run > 1 ? [`🔥 ${days(run)} in a row`] : []), ...(LINK ? [LINK] : [])].join('\n');
 }
 
@@ -406,10 +446,13 @@ const acts = {
   cost(v) {
     const p = content(cur), won = v === p.cost.a; cur.cost.push(v);
     answered(won, `[data-do=cost][data-v="${v}"]`); say(won ? 'Right.' : 'Not that one.');
-    if (over(cur, p) && !calm()) { // Start the race when it scrolls into view.
-      const box = document.getElementById('lanes'), eye = new IntersectionObserver(([e]) => { if (e.isIntersecting) { eye.disconnect(); runRace(); } }, { threshold: .7, rootMargin: '0px 0px -80px' });
-      eye.observe(box);
-    }
+    if (over(cur, p) && p.kind !== 'case') watchRace();
+  },
+  hold(v) { const h = cur.held; cur.held = h.includes(v) ? h.filter(x => x !== v) : [...h, v].sort((a, b) => a - b); buzz(6); show('play', 0); app.querySelector(`[data-do=hold][data-v="${v}"]`)?.focus({ preventScroll: true }); },
+  try() {
+    const p = content(cur); cur.hands.push(cur.held); cur.held = [];
+    const won = solved(cur, p)[1] > 0; answered(won, won ? '.song' : '.line-up'); say(won ? 'Right.' : 'Not quite.');
+    if (over(cur, p)) watchRace();
   },
   race() { runRace(); },
   steer(v) { const won = v === content(cur).steer.a; cur.steer.push(v); answered(won, `[data-do=steer][data-v="${v}"]`); say(won ? 'Right.' : 'Not that one.'); },
@@ -421,12 +464,12 @@ const acts = {
     if (over(c, p)) { save(); buzz([10, 40, 18]); show('play'); say('Sent. That works.'); return; }
     answered(false, '.opt.no'); pop('.opt.yes'); scrollTo({ top: 0, behavior: calm() ? 'auto' : 'smooth' }); say(`${sent.filter((x, i) => x === a[i]).length} of 3 right.`);
   },
-  judge(v) { cur.verdict = v === 1; const won = cur.verdict === content(cur).fix.ok; answered(won, '.none'); pop('.stamp', 'slam'); if (!won) pop('.stamped', 'shake'); app.querySelector('.note h2')?.focus({ preventScroll: true }); },
+  judge(v) { cur.verdict = v === 1; const won = cur.verdict === content(cur).fix.ok; answered(won, '.none'); pop('.stamp', 'slam'); if (!won) pop('.stamped', 'shake'); app.querySelector('.note h2')?.focus({ preventScroll: true }); seen('.well', el => { el.classList.add('better'); buzz([10, 40, 18]); }); },
   stage() {
     const c = cur, p = content(c);
     if (c.stage < KINDS[p.kind].rounds.length - 1) { c.stage++; save(); return show('play'); }
     if (c.practice) { if (!c.done) { c.done = true; S.runs.push([c.id, points(c, p)]); save(); } }
-    else if (!entry(c.day)) { const { day, practice, pick, slots, bank, opts, next, ...play } = c; S.log.push({ day, title: p.title, score: points(c, p), play }); if (S.daily === c) S.daily = null; save(); }
+    else if (!entry(c.day)) { const { day, practice, pick, held: _, slots, bank, opts, next, ...play } = c; S.log.push({ day, title: p.title, score: points(c, p), play }); if (S.daily === c) S.daily = null; save(); }
     held = null; show('result'); countUp();
   },
   async send() { try { await navigator.share({ text: shareText() }); } catch { /* They changed their mind. */ } },
@@ -444,7 +487,8 @@ async function open() {
   const day = shownDay = today();
   got = shelf[day] ? 'ready' : 'loading';
   if (view === 'home') show('home', 0);
-  if (got !== 'ready') { got = await load(day); if (view === 'home') show('home', 0); }
+  const before = JSON.stringify(shelf[day]), now = await load(day);
+  if (now !== got || JSON.stringify(shelf[day]) !== before) { got = now; if (S.daily && !begun(day)) S.daily = null; if (view === 'home') show('home', 0); }
   if (got === 'ready') stock();
 }
 // A home screen app can stay open overnight, so look for a new day when it comes back.

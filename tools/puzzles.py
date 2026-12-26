@@ -5,6 +5,8 @@
 
 Two kinds of puzzle:
   build   Put five lines in order. Passes only if exactly one of the 6,720 arrangements works.
+  case    An app is struggling. Diagnose it, work one step by hand, brief the agent, check its code.
+          The tool runs the good code and the agent's code, and works out the answer to the step by hand.
   review  Read an agent's pull request. The tool runs the agent's code, a good version and the
           agent's second try. The first must be unhealthy, the good one healthy, and the second
           try must match `ok`. The numbers in the race are measured by running the code.
@@ -42,15 +44,16 @@ def healthy(mod, code):
 
 BUILD = {"topic", "title", "hook", "idea", "cue", "viz", "task", "code", "tiles", "no", "cost", "race", "steer"}
 REVIEW = {"kind", "topic", "title", "hook", "idea", "cue", "viz", "pr", "cost", "race", "steer", "fix"}
-PARTS = ("wrong", "change", "proof")
+CASE = {"kind", "topic", "title", "hook", "idea", "cue", "viz", "symptom", "cost", "hands", "race", "steer", "fix"}
+PARTS = {"review": ("wrong", "change", "proof"), "case": ("idea", "budget", "proof")}
 
 def shape(p):
     """What's wrong with the way the puzzle is written, if anything."""
-    bad, review = [], p.get("kind") == "review"
+    bad, kind = [], p.get("kind", "build")
     def need(ok, what):
         if not ok: bad.append(what)
     def short(text, most, what): need(0 < len(text) <= most, f"{what} has {len(text)} characters, and {most} is the most")
-    need(set(p) - {"system"} == (REVIEW if review else BUILD), "fields")
+    need(set(p) - {"system"} == {"build": BUILD, "review": REVIEW, "case": CASE}[kind], "fields")
     if bad: return bad
     short(p["title"], 26, "title"); short(p["topic"], 18, "topic"); short(p["hook"], 60, "hook"); short(p["cue"], 90, "cue")
     need(len(p["idea"]) == 2, "idea needs two paragraphs")
@@ -65,17 +68,30 @@ def shape(p):
     need(len(r["n"]) == 4 and r["n"] == sorted(r["n"]), "four race sizes")
     short(c["why"], 220, "cost reason"); short(s["why"], 240, "agent reason"); short(s["tip"], 90, "tip")
     prose = [p["title"], p["hook"], p["cue"], *p["idea"], c["q"], c["why"], s["why"], s["tip"], *(f["t"] for f in p["viz"])]
-    if review:
-        pr, fix = p["pr"], p["fix"]
-        short(pr["name"], 34, "pull request name"); short(pr["say"], 160, "agent message"); short(fix["say"], 160, "agent's second message")
-        short(pr["q"], 130, "question"); short(pr["why"], 200, "line reason"); short(fix["why"], 260, "verdict reason")
-        need(8 <= len(pr["code"]) <= 13 and len(fix["code"]) <= 13, "8 to 13 lines of code")
-        for x in pr["code"] + fix["code"]: need(len(x) <= 50, f"line is over 50 characters: {x}")
-        need(pr["code"][pr["a"]].strip() and pr["code"].count(pr["code"][pr["a"]]) == 1, "the line to find is unique")
-        for k in PARTS:
+    if kind != "build":
+        fix = p["fix"]
+        short(fix["say"], 160, "agent's code message"); short(fix["why"], 260, "verdict reason")
+        need(len(fix["code"]) <= 13, "13 lines of code at most")
+        for x in fix["code"]: need(len(x) <= 50, f"line is over 50 characters: {x}")
+        for k in PARTS[kind]:
             need(len(s[k]) == len(set(s[k])) == 3, f"three choices for {k}, the right one first")
             for x in s[k]: short(x, 90, f"choice {x!r}")
-        prose += [pr["name"], pr["say"], pr["q"], pr["why"], fix["say"], fix["why"], *(x for k in PARTS for x in s[k])]
+        prose += [fix["say"], fix["why"], *(x for k in PARTS[kind] for x in s[k])]
+    if kind == "case":
+        y, h = p["symptom"], p["hands"]
+        short(y["say"], 170, "symptom"); need(len(y["bars"]) == len(y["after"]) == 3, "three bars, before and after")
+        for name, text, _ in y["bars"]: short(name, 20, "bar name"); short(text, 7, "bar value")
+        need(4 <= len(h["c"]) <= 8 and h["a"] == sorted(set(h["a"])), "four to eight things to tap")
+        short(h["q"], 110, "hands question"); short(h["say"], 130, "hands help"); short(h["why"], 230, "hands reason"); short(h["on"], 6, "on"); short(h["off"], 6, "off")
+        prose += [y["say"], h["q"], h["say"], h["why"]]
+    elif kind == "review":
+        pr = p["pr"]
+        short(pr["name"], 34, "pull request name"); short(pr["say"], 160, "agent message")
+        short(pr["q"], 130, "question"); short(pr["why"], 200, "line reason")
+        need(8 <= len(pr["code"]) <= 13, "8 to 13 lines of code")
+        for x in pr["code"]: need(len(x) <= 50, f"line is over 50 characters: {x}")
+        need(pr["code"][pr["a"]].strip() and pr["code"].count(pr["code"][pr["a"]]) == 1, "the line to find is unique")
+        prose += [pr["name"], pr["say"], pr["q"], pr["why"]]
     else:
         short(p["task"], 150, "task"); short(s["say"], 160, "agent message")
         need(len(p["tiles"]) == len(set(p["tiles"])) == 8 and len(p["no"]) == 3, "eight different tiles and three reasons")
@@ -96,17 +112,20 @@ def check(file):
         mod = runpy.run_path(str(file)); p = mod["P"]; r = p["race"]
         bad = shape(p)
         if bad: return file.stem, None, bad
-        if p.get("kind") == "review":
-            pr, fix, s = p["pr"], p["fix"], p["steer"]
+        if p.get("kind", "build") != "build":
+            fix, s = p["fix"], p["steer"]
             good = mod.get("GOOD", fix["code"])
-            if healthy(mod, pr["code"]): bad.append("the agent's first version is healthy")
             if not healthy(mod, good): bad.append("the good version isn't healthy")
-            if healthy(mod, fix["code"]) is not fix["ok"]: bad.append(f"the second version doesn't match ok={fix['ok']}")
-            if pr["code"][pr["a"]] in good: bad.append("the line to find is still in the good version")
+            if healthy(mod, fix["code"]) is not fix["ok"]: bad.append(f"the agent's code doesn't match ok={fix['ok']}")
+            if p["kind"] == "review":
+                pr = p["pr"]
+                if healthy(mod, pr["code"]): bad.append("the agent's first version is healthy")
+                if pr["code"][pr["a"]] in good: bad.append("the line to find is still in the good version")
+            elif mod["hand"]() != p["hands"]["a"]: bad.append(f"by hand, the answer is {mod['hand']()}")
             if bad: return file.stem, None, bad
             # The right choice is written first. Mix them up the same way every time.
             mix = random.Random(file.stem); parts = []
-            for k in PARTS:
+            for k in PARTS[p["kind"]]:
                 o = s.pop(k); right = o[0]; mix.shuffle(o); parts.append({"o": o, "a": o.index(right)})
             s["parts"] = parts
         else:
