@@ -1,7 +1,7 @@
 import { UNITS, LESSONS } from './lessons.js';
 import * as engine from './engine.js';
 
-const NAME = 'LGTM', KEY = 'five-lines.v1', SHELF = 'lgtm.puzzles', LINK = '';
+const NAME = 'LGTM', KEY = 'five-lines.v1', SHELF = 'lgtm.puzzles', LINK = 'https://drsullivan13.github.io/lgtm/';
 const ANSWER = [0, 1, 2, 3, 4], MARK = ['×', '↕', '✓'], SHARE = ['🪤', '🟨', '🟩'], HEAT = ['⬛', '🟨', '🟩'];
 const app = document.getElementById('app'), say = t => { document.getElementById('say').textContent = t; };
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);

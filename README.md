@@ -1,5 +1,7 @@
 # LGTM
 
+**Play it: https://drsullivan13.github.io/lgtm/**
+
 A daily coding puzzle to keep engineers sharp in the age of coding agents. Think Wordle, but for algorithms.
 
 ![The home, build, cost and result screens on an iPhone](docs/screens.png)
@@ -39,7 +41,7 @@ python3 tools/puzzles.py        # after any change to puzzles/
 npx serve app                   # play it locally
 ```
 
-Host `app/` on any static HTTPS site to add it to a phone's home screen and play offline.
+Every push to `main` checks the puzzles and puts `app/` online. Add the page to a phone's home screen to play offline.
 After changing files in `app/`, raise the number in `CACHE` in `sw.js`.
 
 ## The iPhone app
