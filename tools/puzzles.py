@@ -44,6 +44,7 @@ def healthy(mod, code):
 
 BUILD = {"topic", "title", "hook", "idea", "cue", "viz", "task", "code", "tiles", "no", "cost", "race", "steer"}
 REVIEW = {"kind", "topic", "title", "hook", "idea", "cue", "viz", "pr", "cost", "race", "steer", "fix"}
+PATTERNS = json.loads((ROOT / "puzzles/patterns.json").read_text())
 CASE = {"kind", "topic", "title", "hook", "idea", "cue", "viz", "symptom", "cost", "hands", "race", "steer", "fix"}
 PARTS = {"review": ("wrong", "change", "proof"), "case": ("idea", "budget", "proof")}
 
@@ -53,7 +54,7 @@ def shape(p):
     def need(ok, what):
         if not ok: bad.append(what)
     def short(text, most, what): need(0 < len(text) <= most, f"{what} has {len(text)} characters, and {most} is the most")
-    need(set(p) - {"system"} == {"build": BUILD, "review": REVIEW, "case": CASE}[kind], "fields")
+    need(set(p) - {"system", "more"} == {"build": BUILD, "review": REVIEW, "case": CASE}[kind], "fields")
     if bad: return bad
     short(p["title"], 26, "title"); short(p["topic"], 18, "topic"); short(p["hook"], 60, "hook"); short(p["cue"], 90, "cue")
     need(len(p["idea"]) == 2, "idea needs two paragraphs")
@@ -76,9 +77,12 @@ def shape(p):
         for k in PARTS[kind]:
             need(len(s[k]) == len(set(s[k])) == 3, f"three choices for {k}, the right one first")
             for x in s[k]: short(x, 90, f"choice {x!r}")
+            if kind == "case": need(max(map(len, s[k])) <= 1.7 * min(map(len, s[k])), f"the choices for {k} should be about as long as each other")
+        if kind == "case": need(sum(len(s[k][0]) == max(map(len, s[k])) for k in PARTS[kind]) < 3, "the longest choice is the right one every time")
         prose += [fix["say"], fix["why"], *(x for k in PARTS[kind] for x in s[k])]
     if kind == "case":
         y, h = p["symptom"], p["hands"]
+        need(p["topic"] in PATTERNS, f"{p['topic']} needs a card in patterns.json")
         short(y["say"], 170, "symptom"); need(len(y["bars"]) == len(y["after"]) == 3, "three bars, before and after")
         for name, text, _ in y["bars"]: short(name, 20, "bar name"); short(text, 7, "bar value")
         need(4 <= len(h["c"]) <= 8 and h["a"] == sorted(set(h["a"])), "four to eight things to tap")
@@ -117,12 +121,18 @@ def check(file):
             good = mod.get("GOOD", fix["code"])
             if not healthy(mod, good): bad.append("the good version isn't healthy")
             if healthy(mod, fix["code"]) is not fix["ok"]: bad.append(f"the agent's code doesn't match ok={fix['ok']}")
+            diff = [i for i, (x, y) in enumerate(zip(fix["code"], good)) if x != y]
+            if not fix["ok"]:
+                if len(diff) == 1 and len(fix["code"]) == len(good): fix["a"], fix["now"] = diff[0], good[diff[0]]
+                elif p["kind"] == "case": bad.append("GOOD should differ from the agent's code in one line, so people can find it")
             if p["kind"] == "review":
                 pr = p["pr"]
                 if healthy(mod, pr["code"]): bad.append("the agent's first version is healthy")
                 if pr["code"][pr["a"]] in good: bad.append("the line to find is still in the good version")
             elif mod["hand"]() != p["hands"]["a"]: bad.append(f"by hand, the answer is {mod['hand']()}")
             if bad: return file.stem, None, bad
+            # The apps collect a card for each pattern. `more` is the page to read next.
+            if p["topic"] in PATTERNS: p["card"] = PATTERNS[p["topic"]]; p.setdefault("more", p["card"]["more"])
             # The right choice is written first. Mix them up the same way every time.
             mix = random.Random(file.stem); parts = []
             for k in PARTS[p["kind"]]:
@@ -139,6 +149,17 @@ def check(file):
         return file.stem, p, []
     except Exception as e: return file.stem, None, [f"{type(e).__name__}: {e}"]
 
+def cards():
+    """What's wrong with the pattern cards, if anything."""
+    bad = []
+    for name, c in PATTERNS.items():
+        if set(c) != {"say", "when", "code", "time", "space", "trap", "more"}: bad.append(f"{name}: fields"); continue
+        if len(c["when"]) != 3 or len(c["code"]) > 9 or any(len(x) > 40 for x in c["code"]): bad.append(f"{name}: three cues, and nine lines of 40 characters at most")
+        if any(len(x) > 90 for x in (c["say"], c["time"], c["space"], c["trap"], *c["when"])): bad.append(f"{name}: 90 characters at most")
+        if not c["more"][1].startswith("https://"): bad.append(f"{name}: an https link")
+        if "—" in str(c) or "'" in "".join((c["say"], c["time"], c["space"], c["trap"], *c["when"])): bad.append(f"{name}: no em dashes, and ’ in prose")
+    return bad
+
 def ready():
     days = {datetime.date.fromisoformat(f.stem) for f in (ROOT / "app/daily").glob("20*.json")}
     today = datetime.datetime.now(datetime.timezone.utc).date(); last = today
@@ -147,7 +168,9 @@ def ready():
 
 def main():
     if "--status" in sys.argv: return ready()
-    failed, titles, spots = 0, {l["title"].lower(): "a lesson" for l in LESSONS}, []
+    bad = cards()
+    if bad: print("FAIL  patterns.json", *bad, sep="  ")
+    failed, titles, spots = len(bad), {l["title"].lower(): "a lesson" for l in LESSONS}, []
     with Pool() as pool: results = pool.map(check, FILES, chunksize=1)
     for i, (day, p, bad) in enumerate(results):
         n = (datetime.date.fromisoformat(day) - FIRST).days + 1

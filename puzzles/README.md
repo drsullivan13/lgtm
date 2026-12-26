@@ -17,9 +17,17 @@ prefix sums, trees, graphs, backtracking, dynamic programming, greedy, then syst
 backpressure, retries, sharding). After that, come back to each with harder stories. Don't repeat a pattern within
 eight weeks, or a story ever.
 
-Monday is the plain idea and anyone can do it. Tuesday to Thursday each bend it. Friday uses it in a real system or on a
+From the second week on, Wednesday and Saturday also need a pattern from an earlier week, and nothing says which. Bringing
+it back from memory is what makes it stick. The lesson is easy and the puzzle is hard: teach one idea in plain words, then
+ask people to use it somewhere new.
+
+Monday is the plain idea. Tuesday to Thursday each bend it. Friday uses it in a real system or on a
 nasty input. Saturday is the hard version. For the week of December 28: fixed length, shortest that reaches a goal, one
 miss forgiven, a window over time, has everything, highest in every window.
+
+Each new pattern also needs a card in `patterns.json`, which players collect: when to use it, its shape in code, its time
+and space, the usual mistake, and `more`, one great page to read next. A day can have its own `more=[title, url]`. Open the
+page and read it before you link it. Prefer the people who built or teach the thing over summaries.
 
 ## What makes a good case
 
@@ -31,8 +39,13 @@ miss forgiven, a window over time, has everything, highest in every window.
   to tap and one right answer. `hand()` works it out in code, so the tool can check it.
 - **The brief has three parts,** with the right choice written first (the tool mixes them): the idea, a time and space
   budget, and proof that would fail if the code were wrong. The wrong ones are things a busy person would really say.
-- **The agent's code is a real decision.** About half are ready to merge. The others have one subtle bug, in the part that
-  the lesson is about. Vary it, so nobody can guess from a pattern. The reason names an input that breaks it.
+- **The agent's code is a real decision.** About half are ready to merge. The others have one subtle bug on one line, in the
+  part that the lesson is about. `GOOD` changes only that line: players have to tap it, and then see it corrected.
+- **It takes some thought.** dan called the first puzzle easy, so aim a step above it. Every wrong choice is one that a
+  good engineer in a hurry would defend. No joke answers, and no question that gives its own answer away. The agent's
+  message never hints at whether there's a bug. Vary whether there's a bug,
+  so nobody can guess from a pattern. The reason names an input that breaks it.
+- **The choices give nothing away.** About the same length and the same tone, and the right one isn't always the longest.
 - **The tip is one habit** to use with an agent the same day.
 - `healthy(e)` compares the code with a simple, slow, right version on many small inputs. `GOOD` is needed when the
   agent's code has a bug. `slow(n)` and `fast(n)` count the work for the race.

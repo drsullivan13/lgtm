@@ -1,0 +1,11 @@
+{
+  "Sliding window": {
+    "say": "Keep one stretch of the list and move its two ends. Never start over.",
+    "when": ["You want the longest, shortest or best stretch in a row", "Each step adds one item at the end or drops one at the start", "The question is about recent things, like the last 60 seconds"],
+    "code": ["start = 0", "for end in range(len(items)):", "  add(items[end])", "  while broken():", "    remove(items[start])", "    start += 1", "  best = max(best, end - start + 1)"],
+    "time": "O(n). Each item goes in once and out once.",
+    "space": "Only what you count about the window.",
+    "trap": "Shrinking with if when it needs while, or letting the start move backward.",
+    "more": ["USACO Guide: Two pointers", "https://usaco.guide/silver/two-pointers"]
+  }
+}

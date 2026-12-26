@@ -12,10 +12,12 @@ a coding agent to help:
 1. **Read the signs.** From a few measurements, work out how the code scales in time or memory.
 2. **Work it out.** Do the key step of a better algorithm by hand, then watch the slow and fast ways race.
 3. **Brief your agent.** Give it the idea, a time and space budget, and the proof you want to see.
-4. **Merge it?** The agent sends code. Sometimes it's ready. Sometimes there's a bug. Then watch your app recover.
+4. **Merge it?** The agent sends code. Sometimes it's ready. Sometimes there's a bug, and you get two tries
+   to tap the line it's on. Then watch your app recover.
 
 Each week is about one pattern, such as sliding window, with an optional lesson every day. Monday is gentle and Saturday
-isn't. Then share your score, keep your streak, and look back through your history. On Sundays you build it yourself instead:
+isn't. You collect a card for each pattern, and every puzzle ends
+with a prompt to try the idea on your own code with any agent. Then share your score, keep your streak, and look back through your history. On Sundays you build it yourself instead:
 five lines of code in five tries. The library has 14 more lessons to play whenever you like.
 
 ## How it's built
