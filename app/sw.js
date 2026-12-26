@@ -1,6 +1,6 @@
 // Keeps the whole app on the phone, so the morning puzzle works offline.
 // Answers from the saved copy and refreshes it in the background for next time.
-const CACHE = 'lgtm-6';
+const CACHE = 'lgtm-7';
 const FILES = ['./', 'index.html', 'style.css', 'app.js', 'lessons.js', 'engine.js', 'engine-wasm.js', 'manifest.webmanifest',
   'fonts/gabarito.woff2', 'fonts/jetbrains-mono.woff2', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)).then(() => self.skipWaiting())));

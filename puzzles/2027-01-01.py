@@ -8,19 +8,19 @@ P = dict(kind='case', topic='Sliding window', title='New year, one walk', hook='
        dict(c=['A', 'B', 'B', 'A', 'C', 'B'], m='dd.gg.', t='Drop one more B, and the third one is your last. B, A, C: three steps.')],
   symptom=dict(say='“One walk” finds the shortest walk past every errand on your list. On some streets it’s instant. On others it takes forever, at the same length.',
     bars=[['Shops mixed', '10 ms', 10], ['Post office halfway', '1.2 s', 1200], ['Post office last', '2.4 s', 2400]], after=['5 ms', '5 ms', '5 ms']),
-  cost=dict(pick=True, q='It starts at every shop and walks until it has everything. Which street is the worst case?', o=['One where the errands are next door', 'One where an errand is only at the far end', 'One with a single errand', 'One with few shops'], a=1,
+  cost=dict(pick=True, q='It starts at every shop and walks until it has everything. Which long street is the worst case?', o=['One errand is only at the far end', 'Every block has all the errands', 'Every second block has all the errands', 'You need one thing, and every shop has it'], a=0,
     why='From every start it has to walk all the way to the end: O(n²). Worst cases come from how the data is laid out, not only from how much there is.'),
   hands=dict(q='You need bread, pills and stamps. Tap the shortest walk that has all three.', say='The shops have to be next to each other.',
     c=['💊', '🥖', '🥖', '📮', '🥖', '💊'], a=[3, 4, 5], on='Walk', off='Skip',
     why='Stamps, bread, pills: three shops, and you can’t do better with three errands. The first walk with everything has four, so stopping there would be too soon.'),
   race=dict(n=[100, 1000, 10000, 40000], of='shops, stamps at the far end', unit='shops visited', slow='Start over', fast='Grow and shrink'),
-  steer=dict(idea=['Grow until nothing is missing, then shrink from the left while that’s still true.', 'Stop at the first walk that has everything.', 'Go to the nearest shop for each errand, one at a time.'],
-    budget=['O(n) time on every street. Space only for the errands.', 'O(n) time on most streets.', 'O(n²) time. You have to check every start to be sure.'],
-    proof=['Compare it with the old version on streets with lots of repeats.', 'Test it on a street with three shops.', 'Show me a walk it found.'],
-    why='“On most streets” is where this bug came from. Repeats are where shrinking gets tricky, so that’s where the test should look.', tip='Ask your agent for the worst case, then ask it to test that one.'),
-  fix=dict(say='Done, and it’s 5 ms on every street I tried. The comparison is still running, but it looks good so far!',
+  steer=dict(idea=['Grow until nothing is missing, then shrink from the left while that’s still true.', 'Grow until nothing is missing, then start again at the next shop.', 'Grow until nothing is missing, then drop the first shop and stop.'],
+    budget=['O(n) time on every street. Space only for the errands.', 'O(n) time on a normal street. The far end is rare.', 'O(n²) time on the worst street. Every start has to be tried.'],
+    proof=['Compare it with the old version on streets with lots of repeats.', 'Compare it with the old version on a street with one of each shop.', 'Time the street with the post office last. It should be 5 ms.'],
+    why='With one of each shop nothing is ever spare, so shrinking is hardly tested. Repeats are where it gets tricky. And timing shows that it’s fast, not that it’s right.', tip='Ask your agent for the worst case, then ask it to test that one.'),
+  fix=dict(say='Done. Every street takes 5 ms, and it agrees with the old version on the 20 streets I tried.',
     code=['def one_walk(street, errands):', '  need, missing = Counter(errands), len(errands)', '  start, best = 0, INF', '  for end, shop in enumerate(street):', '    if need[shop] > 0: missing -= 1', '    need[shop] -= 1', '    while missing == 0:', '      best = min(best, end - start + 1)', '      need[street[start]] += 1', '      missing += 1', '      start += 1', '  return best'],
-    ok=False, why='Dropping a spare bakery counts as losing the bread, so it stops shrinking too soon. missing should go up only if need is now above zero. And “still running” isn’t proof.'))
+    ok=False, why='Dropping a spare bakery counts as losing the bread, so it stops shrinking too soon. missing should go up only if need is now above zero. Twenty streets missed it.'))
 
 import itertools
 from collections import Counter

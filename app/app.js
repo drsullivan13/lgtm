@@ -56,6 +56,7 @@ const tabled = id => { const r = LESSONS[id].race; return { ...r, a: r.n.map(n =
 const stock = async () => { for (let d = 1; d <= 3; d++) if (await load(today() + d) !== 'ready') return; };
 
 let cur = null;   // The puzzle on screen: either S.daily or a practice run, which isn't saved.
+let card = null;  // The pattern card on screen.
 let view = 'home', frame = 0, shownDay = today(), got = 'loading', month = null, busy = false, held = null;
 
 const entry = day => S.log.find(e => e.day === day);
@@ -65,7 +66,14 @@ const streak = () => engine.streak(allDays(), today());
 const best = id => Math.max(-1, ...S.runs.filter(r => r[0] === id).map(r => r[1]));
 const nextId = () => engine.pick(S.runs.slice(-100), LESSONS.length);
 
-const draw = p => p.kind === 'case' ? { hands: [], held: [], sends: [], pick: [null, null, null], verdict: null } : { find: [], sends: [], pick: [null, null, null], verdict: null };
+/** One card for each pattern people have played, newest first, with the puzzle it came from. */
+function deck() {
+  const won = new Map(), all = Object.values(shelf);
+  for (const e of [...S.log].reverse()) { const p = e.id === undefined && shelf[e.day], from = p && all.find(x => x.card && x.topic === p.topic); if (from && !won.has(p.topic)) won.set(p.topic, { ...p, card: from.card, more: from.card.more }); }
+  return won;
+}
+const deeper = p => p.more ? `<p>Go deeper: <a href="${esc(p.more[1])}" target="_blank" rel="noopener">${esc(p.more[0])}</a></p>` : '';
+const draw = p => p.kind === 'case' ? { hands: [], held: [], sends: [], pick: [null, null, null], verdict: null, hunt: [] } : { find: [], sends: [], pick: [null, null, null], verdict: null, hunt: [] };
 function begin(id) {
   const day = today(), practice = id !== undefined;
   if (!practice && S.daily?.day === day) { cur = S.daily; return; }
@@ -85,6 +93,12 @@ const right = p => p.steer.parts.map(x => x.a);
 const buildTry = c => c.tries.findIndex(t => same(t, ANSWER)) + 1;
 const marks = c => c.tries.map(t => engine.mark(t, ANSWER));
 
+// The last round: 1 is right, 2 is a bug that was blocked but not found, and 0 is wrong or not finished.
+// Once they decide, people get two tries to tap the line with the bug.
+const hunting = (c, p) => c.verdict !== null && !p.fix.ok && p.fix.a !== undefined && !!c.hunt && !c.hunt.includes(p.fix.a) && c.hunt.length < 2;
+const judged = (c, p) => c.verdict !== p.fix.ok || hunting(c, p) ? 0 : p.fix.ok || !c.hunt?.length || c.hunt.includes(p.fix.a) ? 1 : 2;
+const shippedBug = (c, p) => p.kind !== 'build' && c.verdict === true && !p.fix.ok;
+
 // Each kind of puzzle: its rounds, and how it scores.
 const KINDS = {
   build: {
@@ -95,19 +109,19 @@ const KINDS = {
   },
   review: {
     rounds: [find, cost, comment, verdict], names: ['Find it', 'Price it', 'Tell your agent', 'Merge it?'],
-    solved: (c, p) => [at(c.find, p.pr.a), at(c.cost, p.cost.a), c.sends.findIndex(s => same(s, right(p))) + 1, c.verdict === p.fix.ok ? 1 : 0],
-    tries: [4, 2, 3, 1], used: c => [c.find.length, c.cost.length, c.sends.length, c.verdict === null ? 0 : 1],
+    solved: (c, p) => [at(c.find, p.pr.a), at(c.cost, p.cost.a), c.sends.findIndex(s => same(s, right(p))) + 1, judged(c, p)],
+    tries: [4, 2, 3, 1], used: (c, p) => [c.find.length, c.cost.length, c.sends.length, c.verdict === null || hunting(c, p) ? 0 : 1],
     score: s => engine.reviewScore(...s),
   },
   case: {
     rounds: [cost, hands, comment, verdict], names: ['Read the signs', 'Work it out', 'Brief your agent', 'Merge it?'],
-    solved: (c, p) => [at(c.cost, p.cost.a), c.hands.findIndex(h => h.length === p.hands.a.length && same(h, p.hands.a)) + 1, c.sends.findIndex(s => same(s, right(p))) + 1, c.verdict === p.fix.ok ? 1 : 0],
-    tries: [2, 3, 3, 1], used: c => [c.cost.length, c.hands.length, c.sends.length, c.verdict === null ? 0 : 1],
+    solved: (c, p) => [at(c.cost, p.cost.a), c.hands.findIndex(h => h.length === p.hands.a.length && same(h, p.hands.a)) + 1, c.sends.findIndex(s => same(s, right(p))) + 1, judged(c, p)],
+    tries: [2, 3, 3, 1], used: (c, p) => [c.cost.length, c.hands.length, c.sends.length, c.verdict === null || hunting(c, p) ? 0 : 1],
     score: ([cost, hands, ask, verdict]) => engine.reviewScore(hands, cost, ask, verdict),
   },
 };
 const solved = (c, p) => KINDS[p.kind].solved(c, p);
-const over = (c, p, i = c.stage) => solved(c, p)[i] > 0 || KINDS[p.kind].used(c)[i] >= KINDS[p.kind].tries[i];
+const over = (c, p, i = c.stage) => solved(c, p)[i] > 0 || KINDS[p.kind].used(c, p)[i] >= KINDS[p.kind].tries[i];
 const points = (c, p) => KINDS[p.kind].score(solved(c, p));
 
 // The sun: a disc cut into five lines. `lit` of them are filled.
@@ -124,11 +138,11 @@ const until = () => { const n = new Date(), m = Math.ceil((new Date(n.getFullYea
 const views = {
   home() {
     const day = today(), done = entry(day), c = S.daily, p = shelf[day], mid = !done && c?.day === day && started(c), run = streak();
-    const learned = LESSONS.filter((_, i) => best(i) >= 0).length, up = nextId();
+    const cards = deck(), learned = LESSONS.filter((_, i) => best(i) >= 0).length, up = nextId();
     const tips = [...S.log.map(e => e.id === undefined ? shelf[e.day]?.steer.tip : LESSONS[e.id].steer.tip).reverse(), ...LESSONS.filter((_, i) => best(i) >= 0).map(x => x.steer.tip)];
     const habits = [...new Set(tips.filter(Boolean))];
     const lit = done ? litFor(done.score) : mid ? Math.min(4, c.stage + 1) : 0;
-    const talk = done ? `<h1 tabindex="-1">${done.score} out of 100</h1><p>${verdictFor(done.score)}. Puzzle ${no(day) + 1} arrives in <span id="until">${until()}</span>.</p>
+    const talk = done ? `<h1 tabindex="-1">${done.score} out of 100</h1><p>${verdictFor(done.score, bugIn(done))}. Puzzle ${no(day) + 1} arrives in <span id="until">${until()}</span>.</p>
         <div class="go"><button class="btn" data-do="result" data-v="${day}">See and share your result</button></div>`
       : got !== 'ready' ? `<h1 tabindex="-1">${{ loading: 'One moment', offline: 'No puzzle yet', update: 'Time to update' }[got]}</h1><p>${{ loading: 'Getting today’s puzzle.', offline: 'Today’s puzzle didn’t load. Check your connection and try again. The lessons below work offline.', update: `Today’s puzzle needs a newer ${NAME}. Update it, then come back.` }[got]}</p>${got === 'offline' ? '<div class="go"><button class="btn" data-do="again">Try again</button></div>' : ''}`
       : `<h1 tabindex="-1">${esc(p.title)}</h1><p>${esc(p.hook)}</p><div class="go">${mid
@@ -138,6 +152,7 @@ const views = {
       ${sun(lit, view === 'home' ? '' : 'rise')}<div class="talk"><div class="wrap">${talk}</div></div></header>
     ${S.log.length ? `<section><div class="wrap"><div class="head"><h2>Your last seven days</h2><button class="more" data-do="history">History</button></div>
       <div class="week">${Array.from({ length: 7 }, (_, i) => cell(day - 6 + i, date(day - 6 + i, { weekday: 'narrow' }))).join('')}</div></div></section>` : ''}
+    ${cards.size ? `<section><div class="wrap"><h2>Pattern cards</h2><p class="soft">One for each pattern you’ve played. Keep them handy at work.</p><div class="deck">${[...cards].map(([topic, x]) => `<button data-do="card" data-t="${esc(topic)}"><b>${esc(topic)}</b><span>${esc(x.card.say)}</span></button>`).join('')}</div></div></section>` : ''}
     <section><div class="wrap"><h2>The library</h2><p class="soft">${learned} of ${LESSONS.length} lessons done. Play these as often as you like. They don’t change your daily score.</p>
       ${UNITS.map((u, i) => `<div class="unit"><h3>${u}</h3><ol>${LESSONS.map((x, j) => {
         if (x.unit !== i) return '';
@@ -168,23 +183,61 @@ const views = {
     return `${bar(esc(p.topic))}<div class="wrap page"><h1 tabindex="-1">${esc(p.title)}</h1><p>${esc(p.idea[0])}</p>
       <div class="pic"><div class="cells ${f.tree ? 'tree' : ''}" style="--n:${n};--w:${n > 4 ? 62 : f.g ? 58 : 96}px">${f.c.map((x, i) => `<div class="cell ${f.m[i] === '#' ? 'x' : f.m[i]}"><b>${esc(x)}</b>${p.viz.some(v => v.p) ? `<small>${esc(f.p?.[i] ?? '')}</small>` : ''}</div>`).join('')}</div>
       <p>${esc(f.t)}</p><div class="turn"><button data-do="frame" data-v="-1" ${frame ? '' : 'disabled'}>Back</button><span class="soft">${frame + 1} of ${p.viz.length}</span><button data-do="frame" data-v="1" ${frame < p.viz.length - 1 ? '' : 'disabled'}>Next</button></div></div>
-      <p>${esc(p.idea[1])}</p><p><b>${p.kind === 'review' ? 'Look for it when' : 'Reach for it when'}</b> ${esc(p.cue)}.</p></div>${dock(started(cur) ? 'Back to the puzzle' : 'Start the puzzle', 'play')}`;
+      <p>${esc(p.idea[1])}</p><p><b>${p.kind === 'review' ? 'Look for it when' : 'Reach for it when'}</b> ${esc(p.cue)}.</p>${deeper(p)}</div>${dock(started(cur) ? 'Back to the puzzle' : 'Start the puzzle', 'play')}`;
+  },
+
+  card() {
+    const p = deck().get(card), x = p.card;
+    return `${bar('Pattern card')}<div class="wrap page"><div class="card"><h1 tabindex="-1">${esc(p.topic)}</h1><p>${esc(x.say)}</p></div>
+      <div><h2>Reach for it when</h2><ul class="cues">${x.when.map(t => `<li>${esc(t)}</li>`).join('')}</ul></div>
+      <div><h2>Its shape</h2>${plain(x.code)}</div>
+      <dl class="cost"><div><dt>Time</dt><dd>${esc(x.time)}</dd></div><div><dt>Space</dt><dd>${esc(x.space)}</dd></div><div><dt>Watch out for</dt><dd>${esc(x.trap)}</dd></div></dl>
+      ${toAgent(p)}${deeper(p)}</div>`;
   },
 
   play() { const p = content(cur); return KINDS[p.kind].rounds[cur.stage](cur, p); },
 
   result() {
-    const c = cur, p = content(c), total = points(c, p), run = streak(), now = c.day === today();
+    const c = cur, p = content(c), total = points(c, p), run = streak(), now = c.day === today(), bug = shippedBug(c, p);
     const title = c.practice ? 'Practice result' : c.day < FIRST ? 'Before puzzle 1' : `${NAME} #${no(c.day)}`;
-    return `${bar(title)}<div class="total"><div class="wrap">${sun(litFor(total), 'rise')}<div class="big" data-count="${total}">${total}</div><h1 tabindex="-1">${verdictFor(total)}</h1>
+    return `${bar(title)}<div class="total ${bug ? 'bug' : ''}"><div class="wrap">${sun(litFor(total), 'rise')}<div class="big" data-count="${total}">${total}</div><h1 tabindex="-1">${verdictFor(total, bug)}</h1>
       <p>${esc(p.title)}${c.practice ? '. Practice doesn’t change your streak.' : now && run > 1 ? `, and ${days(run)} in a row` : ''}</p></div></div>
       <div class="wrap page"><div class="share"><p>${esc(shareText())}</p><div class="go">${navigator.share ? '<button class="btn" data-do="send">Share</button>' : ''}<button class="btn ${navigator.share ? 'line' : ''}" data-do="copy">Copy</button></div></div>
-      <div class="note tip"><h2>Take this to your agent</h2><p>${esc(p.steer.tip)}</p></div>
+      <div class="note"><h2>How it went</h2><ul class="rounds">${went(c, p).map(([name, ok, words]) => `<li class="${ok ? 'ok' : 'bad'}"><i aria-hidden="true">${ok ? '✓' : '×'}</i><b>${name}</b><span>${words}</span></li>`).join('')}</ul></div>
+      ${toAgent(p)}
+      ${!c.practice && deck().has(p.topic) ? `<button class="btn line" data-do="card" data-t="${esc(p.topic)}">See your ${esc(p.topic.toLowerCase())} card</button>` : ''}
       <details class="note"><summary>See the answers</summary>${answers(p)}</details>
       ${!c.practice && now ? `<p class="soft">Puzzle ${no(c.day) + 1} arrives in ${until()}.</p>` : ''}
       <button class="btn line" data-do="${held ?? 'home'}">Done</button></div>`;
   },
 };
+
+const toAgent = p => `<div class="note tip"><h2>Take this to your agent</h2><p>${esc(p.steer.tip)}</p>
+        <details><summary>Get a prompt for your own code</summary><p class="prompt">${esc(promptFor(p))}</p></details>
+        <div class="go"><button class="btn" data-do="${navigator.share ? 'hand' : 'prompt'}">${navigator.share ? 'Send to your agent' : 'Copy the prompt'}</button>${navigator.share ? '<button class="btn line" data-do="prompt">Copy</button>' : ''}</div>
+        <p class="links">Or open it in ${AGENTS.map(([name, url]) => `<a href="${url}${encodeURIComponent(promptFor(p))}" target="_blank" rel="noopener">${name}</a>`).join(' or ')}</p></div>`;
+
+/** How each round went, in words: its name, whether it was solved, and how. */
+function went(c, p) {
+  const s = solved(c, p), { names, tries } = KINDS[p.kind], last = s.length - 1;
+  return s.map((x, i) => {
+    if (p.kind !== 'build' && i === last) return [names[i], x > 0, x === 1 ? (p.fix.ok ? 'Shipped good code' : 'Caught the bug') : x === 2 ? 'Blocked it, didn’t find the bug' : p.fix.ok ? 'Blocked good code' : 'Shipped a bug'];
+    return [names[i], x > 0, x ? x === 1 ? 'First try' : `Try ${x} of ${tries[i]}` : 'Missed'];
+  });
+}
+
+/** Something to paste into any coding agent, so the lesson lands in people's own code. */
+const AGENTS = [['Claude', 'https://claude.ai/new?q='], ['ChatGPT', 'https://chatgpt.com/?q=']];
+const promptFor = p => `I just practiced this pattern: ${p.topic}. ${(p.card ?? deck().get(p.topic)?.card)?.say ?? p.idea[0]} I reach for it when ${p.cue}.
+
+Help me use it in my own code:
+1. Look for up to three places where it would help. If you can’t see my code, ask me to paste some.
+2. For each one, show me the lines, how time and memory grow today, and how they would grow after the change.
+3. Tell me which one matters most with realistic data. If none do, say so.
+4. Before you change anything, ask me one question to check that I understand why it works.
+5. Then make the change, and prove it: compare it with the old version on small random inputs, and time it at two sizes.
+
+A habit I’m building: ${p.steer.tip}`;
 
 function cell(day, label) {
   const e = entry(day), d = date(day, { month: 'long', day: 'numeric' }), cls = day === today() ? 'now' : '';
@@ -254,15 +307,23 @@ function comment(c, p) {
     }).join('')}</fieldset>`; }).join('')}</div>${dock('Send to your agent', 'post', c.pick.some(x => x === null))}`;
 }
 
-// Review, round 4: the agent tries again. One tap decides.
+// The last round: one tap decides. If there was a bug, the next job is to find it.
+const stampFor = (c, p) => p.fix.ok ? c.verdict ? NAME : 'Too careful' : c.verdict ? 'Bug shipped' : 'Bug caught';
 function verdict(c, p) {
-  const { fix } = p, done = over(c, p), won = c.verdict === fix.ok;
-  return `${bar('Merge it?', c, p)}<div class="wrap page"><div class="msg"><h3>Your agent replied</h3><p>${esc(fix.say)}</p></div>
-    <div class="stamped ${done ? 'done' : ''}">${plain(fix.code)}${done ? `<b class="stamp ${c.verdict ? 'ok' : 'nope'}">${c.verdict ? NAME : 'Not yet'}</b>` : ''}</div>
-    ${done ? `<div class="note" aria-live="polite"><h2 tabindex="-1">${won ? (fix.ok ? 'Good call. Ship it' : 'Good thing you looked twice') : fix.ok ? 'This one was ready' : 'That just went to production'}</h2><p>${esc(fix.why)}</p></div>${p.symptom ? recovery(p) : ''}`
-      : '<h1 tabindex="-1" class="ask">Is it ready to merge?</h1><p class="soft">You get one shot. Agents can fix one thing and break another.</p>'}
-    </div>${done ? dock('See your score', 'stage') : `<div class="dock"><div class="wrap two"><button class="btn line" data-do="judge" data-v="0">Not yet</button><button class="btn go-green" data-do="judge" data-v="1">👍 ${NAME}</button></div></div>`}`;
+  const { fix } = p, done = over(c, p), asked = c.verdict !== null, won = c.verdict === fix.ok, found = c.hunt?.includes(fix.a);
+  const head = won ? (fix.ok ? 'Good call. Ship it' : found || !c.hunt?.length ? 'You caught it' : 'You blocked it, but the bug hid from you')
+    : fix.ok ? 'This one was ready to ship' : found ? 'You found it, but it had already shipped' : 'You shipped a bug';
+  const code = asked && !done ? `<div class="diff" role="group" aria-label="The code">${fix.code.map((x, i) => { const cold = c.hunt.includes(i); return `<button data-do="hunt" data-v="${i}" class="${cold ? 'h0' : ''}" ${cold ? 'disabled' : ''}><i>${i + 1}</i><code style="--in:${x.search(/\S/)}">${esc(x.trim())}</code>${cold ? '<small>Fine</small>' : ''}</button>`; }).join('')}</div>`
+    : `<div class="stamped ${done ? 'done' : ''}">${done && fix.now ? patched(fix) : plain(fix.code)}${done ? `<b class="stamp ${won ? 'ok' : 'nope'}">${stampFor(c, p)}</b>` : ''}</div>`;
+  const alarm = `<div class="alarm ${won ? 'ok' : ''}" aria-live="polite"><b>${won ? 'Good call' : 'Not so fast'}</b><h2 tabindex="-1">There’s one sneaky bug in here</h2><p>${won ? 'You were right to block it.' : 'It just went to production.'} ${c.hunt?.length ? 'That line is fine. One try left.' : 'Tap the line it’s on. You have two tries.'}</p></div>`;
+  return `${bar('Merge it?', c, p)}<div class="wrap page">${asked && !done ? alarm : `<div class="msg"><h3>Your agent replied</h3><p>${esc(fix.say)}</p></div>`}
+    ${code}
+    ${done ? `<div class="note outcome ${won ? 'ok' : 'bad'}" aria-live="polite"><h2 tabindex="-1">${won ? '✓' : '×'} ${head}</h2><p>${esc(fix.why)}</p></div>${p.symptom ? recovery(p) : ''}`
+      : asked ? '' : '<h1 tabindex="-1" class="ask">Is it ready to merge?</h1><p class="soft">You get one shot. Agents can fix one thing and break another.</p>'}
+    </div>${done ? dock('See your score', 'stage') : asked ? '' : `<div class="dock"><div class="wrap two"><button class="btn line" data-do="judge" data-v="0">Not yet</button><button class="btn go-green" data-do="judge" data-v="1">👍 ${NAME}</button></div></div>`}`;
 }
+/** The agent's code with the bug crossed out and the corrected line under it. */
+const patched = fix => `<div class="code small">${fix.code.map((x, i) => `<pre class="${i === fix.a ? 'minus' : ''}">${esc(x)}</pre>${i === fix.a ? `<pre class="plus">${esc(fix.now)}</pre>` : ''}`).join('')}</div>`;
 
 function build(c, l) {
   const done = over(c, l), won = buildTry(c) > 0, ms = marks(c), left = 5 - c.tries.length;
@@ -343,7 +404,8 @@ function steer(c, l) {
 
 // The text people paste to friends. It never gives away an answer.
 const VERDICTS = [[100, 'Safe to ship on a Friday'], [80, 'Approved with one nit'], [60, 'Works on my machine'], [40, 'Passed after I re-ran CI'], [0, 'Rolled back before standup']];
-const verdictFor = score => VERDICTS.find(v => score >= v[0])[1];
+const verdictFor = (score, bug) => bug ? 'Shipped it, bug included' : VERDICTS.find(v => score >= v[0])[1];
+const bugIn = e => e.id === undefined && shelf[e.day] ? shippedBug(e.play, shelf[e.day]) : false;
 function shareText() {
   const c = cur, p = content(c), s = solved(c, p), total = points(c, p), run = streak(), r = p.race;
   const priced = ['Sent the cloud bill to finance', 'Priced it first try', 'Priced it on the second guess'][s[1]];
@@ -351,11 +413,11 @@ function shareText() {
     ...(p.kind === 'case' ? [`🧠 ${c.hands.map(h => solved({ ...c, hands: [h] }, p)[1] ? '🟩' : h.some(x => p.hands.a.includes(x)) ? '🟨' : '⬛').join('')}`] : [`🔍 ${c.find.map(x => HEAT[engine.near(x, p.pr.a)]).join('')}`]),
     `${p.kind === 'case' ? '📈' : '💸'} ${c.cost.map(x => x === p.cost.a ? '🟩' : '⬛').join('')}`,
     `💬 ${c.sends.map(x => x.map((y, i) => y === p.steer.parts[i].a ? '🟩' : '⬛').join('')).join(' ')}`,
-    `🚢 ${s[3] ? (p.fix.ok ? 'Shipped it' : 'Blocked a sneaky bug') : p.fix.ok ? 'Blocked perfectly good code' : 'Shipped a sneaky bug'}`, '',
+    p.fix.ok ? (s[3] ? '🚢 Shipped it' : '🛑 Blocked perfectly good code') : s[3] === 1 ? '🛡️ Caught a sneaky bug' : s[3] ? '🛡️ Blocked a bug I couldn’t find' : c.hunt?.includes(p.fix.a) ? '🐛 Shipped a sneaky bug, then found it' : '🐛 Shipped a sneaky bug', '',
   ] : [...marks(c).map(m => m.map(x => SHARE[x]).join('')), '', `💸 ${priced}`,
     `🤖 ${['Let the agent merge to main', 'Caught the agent red-handed', 'Caught the agent on a second look'][s[2]]}`];
   const name = c.practice || c.day < FIRST ? NAME : `${NAME} #${no(c.day)}`;
-  return [`${total >= 60 ? '👍' : '👀'} ${name} ${p.title}`, `${total}/100 “${verdictFor(total)}”`, '', ...rows,
+  return [`${shippedBug(c, p) ? '🐛' : total >= 60 ? '👍' : '👀'} ${name} ${p.title}`, `${total}/100 “${verdictFor(total, shippedBug(c, p))}”`, '', ...rows,
     p.symptom ? `📉 ${p.symptom.bars.at(-1)[1]} down to ${p.symptom.after.at(-1)}` : `⚡ ${num(r.a.at(-1))} ${r.unit} down to ${num(r.b.at(-1))}`,
     ...(!c.practice && c.day === today() && run > 1 ? [`🔥 ${days(run)} in a row`] : []), ...(LINK ? [LINK] : [])].join('\n');
 }
@@ -394,13 +456,20 @@ async function countUp() {
     if (!el.isConnected) return;
     const part = Math.max(0, Math.min(1, (t - t0) / 900));
     el.textContent = Math.round(to * (1 - (1 - part) ** 3));
-    if (part < 1) requestAnimationFrame(step); else if (to >= 80) { el.closest('.total').classList.add('glow'); buzz([15, 50, 15, 50, 30]); }
+    if (part < 1) requestAnimationFrame(step); else if (to >= 80 && !el.closest('.bug')) { el.closest('.total').classList.add('glow'); buzz([15, 50, 15, 50, 30]); }
   };
   el.textContent = 0; requestAnimationFrame(step);
 }
 
+/** The last round is over: stamp the code, say what happened, and show the app recovering. */
+function settled() {
+  const won = judged(cur, content(cur)) > 0; answered(won, '.none'); pop('.stamp', 'slam'); if (!won) pop('.stamped', 'shake');
+  app.querySelector('.note h2')?.focus({ preventScroll: true }); seen('.well', el => { el.classList.add('better'); buzz([10, 40, 18]); });
+}
+
 const acts = {
   home() { held = null; show('home', -1); },
+  card(_, b) { card = b.dataset.t; show('card'); },
   history() { if (view === 'home') month = null; held = null; show('history', view === 'result' ? -1 : 1); },
   month(v) { month += v; show('history', 0); app.querySelector(`[data-do=month][data-v="${v}"]:enabled, [data-do=month]:enabled`)?.focus({ preventScroll: true }); },
   again() { got = 'loading'; show('home', 0); open(); },
@@ -464,7 +533,24 @@ const acts = {
     if (over(c, p)) { save(); buzz([10, 40, 18]); show('play'); say('Sent. That works.'); return; }
     answered(false, '.opt.no'); pop('.opt.yes'); scrollTo({ top: 0, behavior: calm() ? 'auto' : 'smooth' }); say(`${sent.filter((x, i) => x === a[i]).length} of 3 right.`);
   },
-  judge(v) { cur.verdict = v === 1; const won = cur.verdict === content(cur).fix.ok; answered(won, '.none'); pop('.stamp', 'slam'); if (!won) pop('.stamped', 'shake'); app.querySelector('.note h2')?.focus({ preventScroll: true }); seen('.well', el => { el.classList.add('better'); buzz([10, 40, 18]); }); },
+  async judge(v) {
+    const c = cur, p = content(c); c.verdict = v === 1; save();
+    if (hunting(c, p) && c.verdict && !calm()) { // It looks fine for a moment. Then it doesn't.
+      busy = true; app.querySelector('.stamped').insertAdjacentHTML('beforeend', `<b class="stamp ok slam">${NAME}</b>`); buzz([10, 40, 18]);
+      await wait(1000); busy = false;
+      if (cur !== c || view !== 'play') return;
+    }
+    if (hunting(c, p)) {
+      show('play', 0); scrollTo({ top: 0 }); pop('.alarm', c.verdict ? 'slam' : 'pop'); if (c.verdict) pop('.diff', 'shake');
+      buzz(c.verdict ? [60, 60, 60] : 20); app.querySelector('.alarm h2').focus({ preventScroll: true }); return;
+    }
+    settled();
+  },
+  hunt(v) {
+    const c = cur, p = content(c); c.hunt.push(v); save();
+    if (hunting(c, p)) { show('play', 0); pop(`[data-do=hunt][data-v="${v}"]`, 'shake'); buzz(30); say('That line is fine. One try left.'); return; }
+    settled();
+  },
   stage() {
     const c = cur, p = content(c);
     if (c.stage < KINDS[p.kind].rounds.length - 1) { c.stage++; save(); return show('play'); }
@@ -473,6 +559,11 @@ const acts = {
     held = null; show('result'); countUp();
   },
   async send() { try { await navigator.share({ text: shareText() }); } catch { /* They changed their mind. */ } },
+  async hand() { try { await navigator.share({ text: promptFor(view === 'card' ? deck().get(card) : content(cur)) }); } catch { /* They changed their mind. */ } },
+  async prompt(_, b) {
+    try { await navigator.clipboard.writeText(promptFor(view === 'card' ? deck().get(card) : content(cur))); b.textContent = 'Copied'; say('Copied.'); }
+    catch { const d = app.querySelector('.tip details'); d.open = true; getSelection().selectAllChildren(d.querySelector('.prompt')); }
+  },
   async copy(_, b) {
     try { await navigator.clipboard.writeText(shareText()); b.textContent = 'Copied. Go paste it'; say('Copied.'); }
     catch { app.querySelector('.share p').outerHTML = `<textarea rows="12" readonly aria-label="Result to copy">${esc(shareText())}</textarea>`; app.querySelector('textarea').select(); }
