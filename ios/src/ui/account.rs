@@ -7,7 +7,7 @@ use rune::{Icon, icon};
 pub fn account(s: &Game, k: &Look) -> El {
     let a = &s.account;
     let note = a.news.map(|t| note(k).key("account-news").child(k.body(t)));
-    let privacy = || k.link("Privacy", Act::Privacy, k.soft).key("privacy").role("link");
+    let privacy = || k.link("Privacy", Act::Site(0), k.soft).key("privacy").role("link");
     let (title, body) = if let Some(me) = &a.user {
         let who = match (me.from.as_str(), me.name.as_str()) {
             ("", "") => None,
@@ -52,11 +52,14 @@ pub fn account(s: &Game, k: &Look) -> El {
 
 /// An invitation to log in, for the foot of the history and the library. Without accounts, or once someone has one, there's nothing.
 pub fn keep_it(s: &Game, k: &Look) -> Option<El> {
-    let a = &s.account;
-    (a.ready() && a.known && a.user.is_none() && s.owner.is_none()).then(|| col().key("keep-it").gap(10.0).pt(12.0)
+    Some(col().key("keep-it").gap(10.0).pt(12.0)
         .child(k.title("Keep your progress", 24.0))
         .child(k.soft("Your history and pattern cards are saved on this phone. Log in to see them on your other devices too."))
-        .child(k.outline("Log in", Act::Account, k.ink).key("log-in")))
+        .child(log_in(s, k)?))
+}
+pub fn log_in(s: &Game, k: &Look) -> Option<El> {
+    let a = &s.account;
+    (a.ready() && a.known && a.user.is_none() && s.owner.is_none()).then(|| k.outline("Log in", Act::Account, k.ink).key("log-in"))
 }
 
 /// Where the scores are kept, with a way to the account for people who have one.

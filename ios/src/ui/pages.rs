@@ -46,7 +46,9 @@ pub fn home(s: &Game, k: &Look) -> El {
         }
     }
     let pattern = s.puzzle(day).filter(|p| done.is_none() && s.got == Got::Ready && matches!(p.kind, Kind::Case(..)))
-        .map(|p| k.words(format!("This week’s pattern: {}", p.topic), 16.0, 400.0, 1.5).color(k.on_sun).mt(14.0 * gap));
+        .map(|p| format!("This week’s pattern: {}", p.topic));
+    let pattern = if s.newcomer() && s.got == Got::Ready { Some("New here? It takes about five minutes, and you get one go a day.".into()) } else { pattern }
+        .map(|t| k.words(t, 16.0, 400.0, 1.5).color(k.on_sun).mt(14.0 * gap));
     if !go.is_empty() { talk = talk.child(col().gap(10.0).mt(20.0 * gap).children(go)) }
     let top = row().justify_between().gap(12.0).py(16.0 * gap).child(small(format!("{APP_NAME} #{}", no(day))))
         .child(small(if run > 0 { format!("{} in a row", days(run)) } else { dates::long(day) }).shrink());
@@ -109,7 +111,8 @@ pub fn library(s: &Game, k: &Look) -> El {
         .child(k.title("Working with your agent", 24.0))
         .child(k.soft(if tips.is_empty() { "Each puzzle you finish adds one habit here." } else { "One habit from each puzzle you finish." }).mt(4.0).mb(14.0))
         .children(tips.into_iter().map(|t| el().py(12.0).border_sides([1.0, 0.0, 0.0, 0.0], k.line).child(k.body(t).grow(1.0).min_w(0.0))));
-    let foot = k.sides(col()).pt(28.0).pb(28.0 + k.safe[2]).children(account::keep_it(s, k).map(|e| e.pb(28.0))).child(account::where_saved(s, k));
+    let foot = k.sides(col()).pt(28.0).pb(28.0 + k.safe[2]).children(account::keep_it(s, k).map(|e| e.pb(28.0))).child(account::where_saved(s, k))
+        .child(k.link("Settings and privacy", Act::Settings, k.ink).key("settings"));
     screen(bar(k, "Library", None), k.slide(col()).children(cards).child(library).child(habits).child(foot), None)
 }
 

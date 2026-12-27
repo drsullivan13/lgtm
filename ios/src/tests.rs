@@ -31,7 +31,7 @@ fn published(day: u32) -> Answer {
     std::fs::read_to_string(file).map_or(Answer::Missing, Answer::File)
 }
 
-struct Phone { rt: Runtime<Game> }
+struct Phone { rt: Runtime<Game>, height: f32 }
 
 impl Phone {
     /// A phone with nothing downloaded yet.
@@ -44,7 +44,7 @@ impl Phone {
         // iPhones with a home button have a small status bar and nothing at the bottom.
         rt.set_safe_area(if size.1 < 700.0 { [20.0, 0.0, 0.0, 0.0] } else { [62.0, 0.0, 34.0, 0.0] });
         rt.frame(0.0);
-        Phone { rt }
+        Phone { rt, height: size.1 }
     }
     /// A phone that has everything on the website.
     fn new(prefs: Prefs) -> Phone {
@@ -87,8 +87,8 @@ impl Phone {
         let middle = |p: &Phone| { let [x, y, w, h] = p.find(key).unwrap_or_else(|| panic!("no {key} on {:?}", p.rt.state.screen)); (x + w / 2.0, y + h / 2.0) };
         for _ in 0..60 {
             let (_, y) = middle(self);
-            let by = if y > 740.0 && key != "next" && key != "yes" && key != "no" { 300.0 } else if y < 130.0 && key != "close" { -300.0 } else { break };
-            self.rt.wheel_xy(200.0, 400.0, 0.0, -by);
+            let by = if y > self.height - 134.0 && key != "next" && key != "yes" && key != "no" { 300.0 } else if y < 130.0 && key != "close" { -300.0 } else { break };
+            self.rt.wheel_xy(200.0, self.height / 2.0, 0.0, -by);
             self.settle();
         }
         let (x, y) = middle(self);
@@ -150,7 +150,7 @@ fn store(name: &str) -> PathBuf {
 fn a_case_by_touch_is_saved_and_played_once() {
     let path = store("case");
     let mut p = Phone::new(Prefs::at(&path));
-    p.sees("This week’s pattern");
+    p.sees("New here?");
     p.tap("read");
     assert_eq!(p.rt.state.screen, Screen::Lesson);
     p.tap("forward");
@@ -1147,4 +1147,147 @@ fn only_safe_links_and_whole_cards_are_kept() {
     assert!(p.card.is_none());
     // A bug has to be on a real line.
     assert_eq!(puzzle::read(&CASE.replacen("\"now\"", "\"then\"", 1)), Err(Bad::Broken));
+}
+
+/// What the app asked the phone to plan, in order: the reminders, and whether it may ask for permission.
+type Rung = Rc<RefCell<Vec<(Vec<crate::remind::Bell>, bool)>>>;
+fn with_bell(p: &mut Phone) -> Rung {
+    let rung = Rung::default();
+    let kept = rung.clone();
+    p.s().set_ring(Box::new(move |bells, ask| kept.borrow_mut().push((bells.to_vec(), ask))));
+    rung
+}
+
+#[test]
+fn the_reminder_is_offered_once_and_skips_days_that_were_played() {
+    use crate::remind::Choice;
+    let path = store("remind");
+    let mut p = Phone::new(Prefs::at(&path));
+    let rung = with_bell(&mut p);
+    p.tap("go");
+    p.finish();
+    p.sees("Want a nudge tomorrow?");
+    assert!(rung.borrow().is_empty(), "nothing is planned until they ask for it");
+    p.tap("remind-on");
+    p.sees("See you tomorrow");
+    let (bells, ask) = rung.borrow().last().unwrap().clone();
+    assert!(ask, "the phone asks for permission only now");
+    assert_eq!((bells.len(), bells[0].day, bells[0].at), (13, FIRST + 1, 480), "today was played");
+    let next = p.rt.state.puzzle(FIRST + 1).unwrap().clone();
+    assert!(bells[0].body.starts_with(&next.title), "{:?}", bells[0]);
+    assert_eq!(bells[12].body, "LGTM #14 is waiting for you.");
+
+    // The phone said no.
+    p.s().rang(false);
+    p.settle();
+    p.sees("No reminder yet");
+    p.tap("change");
+    p.sees("Notifications are off for LGTM on this phone");
+    p.s().rang(true);
+    p.settle();
+    p.sees("8:00 AM");
+    p.tap("sooner");
+    p.sees("7:30 AM");
+    let (bells, ask) = rung.borrow().last().unwrap().clone();
+    assert_eq!((bells[0].at, ask), (450, false));
+    for _ in 0..20 { p.s().shift(-1); }
+    assert_eq!((p.rt.state.reminder, p.rt.state.can_shift(-1)), (Choice::At(0), false));
+    for _ in 0..60 { p.s().shift(1); }
+    assert_eq!((p.rt.state.reminder, p.rt.state.can_shift(1)), (Choice::At(1410), false));
+    drop(p);
+
+    // It's kept, and turning it off takes the planned ones away.
+    let mut p = Phone::new(Prefs::at(&path));
+    assert_eq!(p.rt.state.reminder, Choice::At(1410));
+    let rung = with_bell(&mut p);
+    p.s().came_back();
+    assert!(rung.borrow().is_empty(), "nothing changed, so the plan stands");
+    p.s().settings();
+    p.settle();
+    p.tap("remind-off");
+    assert_eq!(rung.borrow().last().unwrap(), &(vec![], false));
+    p.sees("Turn it on");
+    drop(p);
+    assert_eq!(Phone::new(Prefs::at(&path)).rt.state.reminder, Choice::Off);
+}
+
+#[test]
+fn no_thanks_is_the_last_word() {
+    let path = store("no-thanks");
+    let mut p = Phone::new(Prefs::at(&path));
+    p.tap("go");
+    p.finish();
+    p.tap("remind-off");
+    assert!(!p.words().contains("nudge"));
+    drop(p);
+    DAY.set(FIRST + 1);
+    let mut p = Phone::new(Prefs::at(&path));
+    p.tap("go");
+    p.finish();
+    assert!(!p.words().contains("nudge"));
+}
+
+#[test]
+fn hints_are_for_the_first_puzzle_only() {
+    let mut p = Phone::new(Prefs::memory());
+    p.sees("New here?");
+    p.tap("go");
+    p.sees("First time?");
+    let cost = format!("option-{}", p.puzzle().cost.answer);
+    p.tap(&cost);
+    assert!(!p.words().contains("First time?"), "a finished round needs no hint");
+    p.tap("next");
+    p.sees("First time? Do this step yourself");
+    p.s().close();
+    p.s().practice(0);
+    p.s().play();
+    p.settle();
+    assert!(!p.words().contains("First time?"), "practice has its own words");
+    drop(p);
+    let mut p = Phone::new(saved(&format!("{}}}", scores(&[(FIRST - 1, 90)]))));
+    assert!(!p.words().contains("New here?"));
+    p.tap("go");
+    assert!(!p.words().contains("First time?"));
+}
+
+#[test]
+fn settings_privacy_and_credits() {
+    let names: Vec<_> = crate::ui::credits().map(|c| c.0).collect();
+    assert_eq!(names.len(), 16, "{names:?}");
+    for (width, height) in [(402.0, 874.0), (320.0, 568.0)] {
+        let mut p = Phone::sized(Prefs::memory(), (width, height));
+        p.download(published);
+        p.tap("library");
+        p.tap("settings");
+        fits(&mut p, width, "settings");
+        p.s().remind(true);
+        fits(&mut p, width, "settings, reminder on");
+        p.s().rang(false);
+        fits(&mut p, width, "settings, refused");
+        p.sees("Privacy policy");
+        p.sees("Support");
+        p.s().credits();
+        fits(&mut p, width, "credits");
+        for i in 0..names.len() {
+            p.s().credit = Some(i);
+            fits(&mut p, width, &format!("credits, {}", names[i]));
+        }
+        p.tap("close");
+        assert_eq!(p.rt.state.screen, Screen::Settings);
+        p.tap("close");
+        assert_eq!(p.rt.state.screen, Screen::Library);
+    }
+}
+
+#[test]
+fn hints_fit_every_kind_of_puzzle() {
+    for (width, height) in [(402.0, 874.0), (320.0, 568.0)] {
+        for text in [CASE, BUILD, REVIEW, include_str!("../../app/daily/2026-12-29.json")] {
+            let mut p = Phone::sized(Prefs::memory(), (width, height));
+            p.s().arrived(FIRST, Answer::File(text.to_owned()));
+            let mut hints = 0;
+            tour(&mut p, |p, at| { fits(p, width, &format!("first time, {at}, {width}")); hints += usize::from(p.words().contains("First time?")) });
+            assert!(hints >= 3, "{hints} hints");
+        }
+    }
 }

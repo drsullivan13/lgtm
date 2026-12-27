@@ -10,6 +10,7 @@ mod lessons;
 mod motion;
 mod net;
 mod puzzle;
+mod remind;
 mod shelf;
 #[cfg(test)]
 mod tests;
@@ -57,8 +58,13 @@ fn app() -> App<Game> {
         net::puzzle(day, move |answer| handle.update(move |s, _| s.arrived(day, answer)));
     };
     let handle = app.handle();
+    let ring = move |bells: &[remind::Bell], ask| {
+        let handle = handle.clone();
+        remind::plan(bells, ask, move |allowed| handle.update(move |s, _| s.rang(allowed)));
+    };
+    let handle = app.handle();
     let new = move || {
-        let mut s = Game::new(Prefs::open(STORE), today, Box::new(fetch));
+        let mut s = Game::new(Prefs::open(STORE), today, Box::new(fetch)).with_reminders(Box::new(ring));
         s.account = account::start(move |change| handle.update(move |s, _| change(s)));
         s
     };

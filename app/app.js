@@ -300,12 +300,12 @@ async function sync() {
 // One short hint per round, only on the first daily puzzle someone ever plays.
 const newHere = () => !S.log.length;
 const HINTS = {
-  case: [p => `Compare the numbers from row to row. ${p.cost.o.some(o => o.startsWith('O(')) ? 'O( ) is short for how the work grows with the data: with O(n), twice the data means twice the work.' : 'How they grow tells you what the code is doing.'}`,
+  case: [p => `Compare the numbers from row to row. ${p.cost.o.some(o => o.startsWith('O(')) ? 'O(\u00a0) is short for how the work grows with the data: with O(n), twice the data means twice the work.' : 'How they grow tells you what the code is doing.'}`,
     () => 'Do this step yourself, the way the better code would. Tap to choose, and tap again to undo.',
     () => 'This is the message your agent gets. Right choices stay, so you only fix the ones that were wrong.',
     () => `Read it like a teammate’s code. ${NAME} means “looks good to me”: ship it. “Not yet” means you think there’s a bug.`],
   build: [() => `Put the lines in order. After you check, ${MARK[2]} is the right line in the right place, ${MARK[1]} belongs in another slot, and ${MARK[0]} is a trap.`,
-    p => p.cost.o.some(o => o.startsWith('O(')) ? 'O( ) is short for how time or memory grows with the data: O(1) stays the same, and O(n) doubles when the data doubles.' : 'Think about how it grows when the data doubles.',
+    p => p.cost.o.some(o => o.startsWith('O(')) ? 'O(\u00a0) is short for how time or memory grows with the data: O(1) stays the same, and O(n) doubles when the data doubles.' : 'Think about how it grows when the data doubles.',
     () => 'Agents write code that looks right. Your job is to know when it isn’t.'],
   review: [() => 'Read the code the way you’d read a teammate’s, and tap the line that worries you.',
     () => 'Think about what happens to that line when there’s a lot more data.',

@@ -270,8 +270,6 @@ fn a_login_lasts_and_ends() {
     assert_eq!(a.p.rt.state.account.saving, Saving::Done);
     // Without a connection, they're still logged in, and playing goes on.
     world.borrow_mut().online = false;
-    a.p.s().home();
-    a.p.settle();
     a.p.tap("go");
     a.p.finish();
     a.run();
@@ -406,13 +404,17 @@ fn account_screens_fit() {
     DAY.set(FIRST);
     for (width, height, scale) in [(402.0, 874.0, 1.0), (402.0, 874.0, 1.6), (320.0, 568.0, 1.0)] {
         let world = World::new();
-        let p = Phone::sized(saved(&format!("{}}}", scores(&[(FIRST, 90)]))), (width, height));
+        let mut prefs = Prefs::at(store("fit"));
+        prefs.set("progress", &format!("{}}}", scores(&[(FIRST, 90)]))).unwrap();
+        let p = Phone::sized(prefs, (width, height));
         let mut a = Rig::on(p, &world, Credentials::memory());
         a.p.rt.set_system_text_scale(scale);
         a.p.s().history();
         fits(&mut a.p, width, "history, not logged in");
         a.p.s().library();
         fits(&mut a.p, width, "library, not logged in");
+        a.p.s().settings();
+        fits(&mut a.p, width, "settings, not logged in");
         a.p.s().open_account();
         fits(&mut a.p, width, "logins, loading");
         a.run();
@@ -425,6 +427,12 @@ fn account_screens_fit() {
         fits(&mut a.p, width, "logged in");
         a.p.s().history();
         fits(&mut a.p, width, "history, logged in");
+        a.p.s().settings();
+        fits(&mut a.p, width, "settings, logged in");
+        a.p.sees("Saved to your account");
+        a.p.tap("account");
+        a.p.tap("close");
+        assert_eq!(a.p.rt.state.screen, Screen::Settings, "it goes back to where they were");
     }
 }
 
@@ -497,8 +505,7 @@ fn a_real_server() {
     }
     assert!(s.past(FIRST).is_some_and(|c| c.went().iter().all(|r| r.1)), "the website's answers can be read here");
     assert_eq!((s.runs.len(), s.recall.len()), (2, 1));
-    p.s().home();
-    p.settle();
+    p.tap("close");
     p.tap("go");
     p.finish();
     p.s().practice(4);

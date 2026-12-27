@@ -279,6 +279,7 @@ impl Game {
         }).collect();
         self.save();
         self.stock_played();
+        self.ring(false); // They may have played today on another device.
         Push { results, runs, recalls }
     }
 }

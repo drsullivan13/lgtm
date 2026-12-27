@@ -4,8 +4,12 @@ mod account;
 mod pages;
 mod result;
 mod rounds;
+mod settings;
+#[cfg(test)]
+pub use settings::credits;
 
 use crate::game::{APP_NAME, Game, Screen};
+use crate::remind;
 use crate::motion::Show;
 use rune::{
     Align, Beat, Color, Cx, Easing, El, Haptic, HapticOutcome, LiveRegion, ScrollSpec, Sequence, Shape, Share, TextStyle,
@@ -62,8 +66,21 @@ pub enum Act {
     LogOut,
     /// Deletes the account, on the second tap.
     Remove,
-    Privacy,
+    Settings,
+    /// Turns the morning reminder on or off.
+    Remind(bool),
+    /// Moves it earlier or later.
+    Shift(i32),
+    /// Opens the phone's own settings for this app.
+    PhoneSettings,
+    /// Opens one of `PAGES` on the website.
+    Site(usize),
+    Credits,
+    /// Opens or closes one license.
+    Credit(usize),
 }
+
+const PAGES: [&str; 2] = ["privacy.html", "support.html"];
 
 const AGENTS: [(&str, &str); 2] = [("Claude", "https://claude.ai/new?q="), ("ChatGPT", "https://chatgpt.com/?q=")];
 
@@ -189,7 +206,20 @@ pub fn act(s: &mut Game, act: Act, tx: &mut Tx) {
             s.account.remove();
             if !s.account.busy { say(tx, "Tap again to delete it for good.") }
         }
-        Act::Privacy => visit(&format!("{}privacy.html", crate::net::SITE), tx),
+        Act::Settings => s.settings(),
+        Act::Remind(on) => {
+            s.remind(on);
+            tx.haptic(Haptic::Selection);
+            say(tx, if on { "Morning reminder on." } else { "Morning reminder off." });
+        }
+        Act::Shift(by) => if let Some(at) = s.shift(by) {
+            tx.haptic(Haptic::Selection);
+            say(tx, &remind::clock(at));
+        },
+        Act::PhoneSettings => remind::phone_settings(),
+        Act::Site(page) => visit(&format!("{}{}", crate::net::SITE, PAGES[page]), tx),
+        Act::Credits => s.credits(),
+        Act::Credit(i) => s.credit = if s.credit == Some(i) { None } else { Some(i) },
         Act::Copy(prompt) => if let Some(t) = if prompt { s.prompt_text() } else { s.share_text() } {
             tx.copy(t);
             s.copied = Some(prompt);
@@ -385,6 +415,8 @@ pub fn view(s: &Game, cx: &mut Cx<Game>) -> El {
         (Some(c), Screen::Play) => rounds::round(s, c, &k),
         (Some(c), Screen::Result) => result::result(s, c, &k),
         (_, Screen::Library) => pages::library(s, &k),
+        (_, Screen::Settings) => settings::settings(s, &k),
+        (_, Screen::Credits) => settings::credit_list(s, &k),
         (_, Screen::History) => pages::history(s, &k),
         (_, Screen::Account) => account::account(s, &k),
         (_, Screen::Card) if s.card.is_some() => pages::card(s, &k),

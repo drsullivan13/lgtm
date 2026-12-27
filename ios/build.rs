@@ -1,7 +1,7 @@
 //! Compiles the Blood engine and the Objective-C files for the target that Cargo is building and links them.
 use std::{env, path::PathBuf, process::Command};
 
-const OBJC: [&str; 2] = ["net", "account"];
+const OBJC: [&str; 3] = ["net", "remind", "account"];
 
 fn main() {
     let engine = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap()).join("../engine");
@@ -36,16 +36,20 @@ fn main() {
     println!("cargo:rustc-link-lib=static=fl_engine");
 
     let run = |tool: &mut Command| assert!(tool.status().is_ok_and(|s| s.success()), "{tool:?} failed");
-    let library = out.join("libnet.a");
+    let objects = OBJC.map(|file| {
+        let object = out.join(file).with_extension("o");
+        run(Command::new("xcrun").args(["--sdk", sdk, "clang", "-target", clang, "-fobjc-arc", "-Wall", "-Werror", "-Os", "-c"])
+            .arg(format!("src/{file}.m")).arg("-o").arg(&object));
+        object
+    });
+    let library = out.join("libphone.a");
     let _ = std::fs::remove_file(&library);
-    for file in OBJC {
-        let object = out.join(format!("{file}.o"));
-        run(Command::new("xcrun").args(["--sdk", sdk, "clang", "-target", clang, "-fobjc-arc", "-Wall", "-Werror", "-Os", "-c"]).arg(format!("src/{file}.m")).arg("-o").arg(&object));
-        run(Command::new("xcrun").args(["ar", "rcs"]).arg(&library).arg(&object));
-    }
-    println!("cargo:rustc-link-lib=static=net");
+    run(Command::new("xcrun").args(["ar", "rcs"]).arg(&library).args(&objects));
+    println!("cargo:rustc-link-lib=static=phone");
     println!("cargo:rustc-link-lib=framework=Foundation");
-    if sdk != "macosx" { println!("cargo:rustc-link-lib=framework=UIKit") }
+    if sdk != "macosx" {
+        for name in ["UIKit", "UserNotifications"] { println!("cargo:rustc-link-lib=framework={name}") }
+    }
     // Leave out frameworks that nothing refers to, which with `NO_PHOTO_PICKER` in main.rs includes PhotosUI.
     println!("cargo:rustc-link-arg-bins=-Wl,-dead_strip_dylibs");
 }
