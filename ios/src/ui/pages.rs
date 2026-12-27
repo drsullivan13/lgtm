@@ -161,7 +161,9 @@ fn turner(k: &Look, back: (&'static str, Act, bool), middle: El, on: (&'static s
         let e = if end { e.justify_end() } else { e };
         e.child(k.bold(label))
     };
-    row().justify_between().items_center().child(button("back", back, false)).child(middle).child(button("forward", on, true))
+    // The middle wraps when the text is large.
+    let middle = middle.align(Align::Center).shrink().min_w(0.0);
+    row().justify_between().items_center().gap(6.0).justify_between().items_center().child(button("back", back, false)).child(middle).child(button("forward", on, true))
 }
 
 pub fn history(s: &Game, k: &Look) -> El {

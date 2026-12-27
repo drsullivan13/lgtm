@@ -1278,6 +1278,29 @@ fn settings_privacy_and_credits() {
 }
 
 #[test]
+fn the_largest_text_fits_the_narrowest_phone() {
+    let phone = |prefs| {
+        let mut p = Phone::sized(prefs, (320.0, 568.0));
+        p.rt.set_system_text_scale(3.0);
+        p
+    };
+    for text in [CASE, BUILD, REVIEW] {
+        let mut p = phone(Prefs::memory());
+        p.s().arrived(FIRST, Answer::File(text.to_owned()));
+        tour(&mut p, |p, at| fits(p, 320.0, &format!("large text, {at}")));
+    }
+    let mut p = phone(saved(&format!("{}}}", scores(&[(FIRST, 90)]))));
+    p.download(published);
+    for (name, go) in [("home", Game::close as fn(&mut Game)), ("library", Game::library), ("history", Game::history), ("settings", Game::settings), ("credits", Game::credits)] {
+        go(p.s());
+        fits(&mut p, 320.0, &format!("large text, {name}"));
+    }
+    p.s().settings();
+    p.s().remind(true);
+    fits(&mut p, 320.0, "large text, reminder on");
+}
+
+#[test]
 fn hints_fit_every_kind_of_puzzle() {
     for (width, height) in [(402.0, 874.0), (320.0, 568.0)] {
         for text in [CASE, BUILD, REVIEW, include_str!("../../app/daily/2026-12-29.json")] {
