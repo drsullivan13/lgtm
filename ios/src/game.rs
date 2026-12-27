@@ -24,6 +24,7 @@ const AHEAD: u32 = 3;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Screen {
     Home,
+    Library,
     History,
     Lesson,
     Play,
@@ -184,6 +185,8 @@ pub struct Game {
     pub prompt: bool,
     /// The pattern card on screen.
     pub card: Option<Kept>,
+    /// The screen the card was opened from.
+    card_from: Screen,
     pub from_history: bool,
     pub motion: Motion,
     /// The phone asks for less motion. The view keeps this up to date.
@@ -333,7 +336,7 @@ impl Game {
         Game {
             log, daily, runs, recall, asked, topping: vec![], cur: None, got: if shelf.get(today).is_some() { Got::Ready } else { Got::Loading },
             screen: Screen::Home, visit: 0, turn: 0, frame: 0, size: 0, month: 0, just: None, shared: None, copied: None,
-            answers: false, prompt: false, card: None, from_history: false, motion: Motion::default(), calm: Cell::new(false),
+            answers: false, prompt: false, card: None, card_from: Screen::Library, from_history: false, motion: Motion::default(), calm: Cell::new(false),
             clock, fetch, opened: false, minutes: -1, shown_day: today, prefs, shelf,
         }
     }
@@ -402,7 +405,7 @@ impl Game {
         }
         let today = day == self.today();
         // They started while it was loading.
-        let playing = self.screen != Screen::Home && self.cur.as_ref().is_some_and(|c| !c.practice && c.m.id.is_none() && c.m.day == day);
+        let playing = matches!(self.screen, Screen::Lesson | Screen::Play) && self.cur.as_ref().is_some_and(|c| !c.practice && c.m.id.is_none() && c.m.day == day);
         let before = self.shelf.get(day).cloned();
         let had = if before.is_some() { Got::Ready } else { Got::Offline };
         let got = if self.begun(day) || playing { had } else {
@@ -429,7 +432,7 @@ impl Game {
     /// The app can stay open overnight, so look for a new day when it comes back.
     pub fn came_back(&mut self) {
         let new = self.today() != self.shown_day;
-        if new && matches!(self.screen, Screen::Home | Screen::Result | Screen::History | Screen::Card) { self.show(Screen::Home, 0) }
+        if new && matches!(self.screen, Screen::Home | Screen::Library | Screen::Result | Screen::History | Screen::Card) { self.show(Screen::Home, 0) }
         if new || self.got == Got::Offline { self.open() }
     }
 
@@ -500,10 +503,17 @@ impl Game {
         self.motion.stop();
         self.size = self.cur.as_ref().map_or(0, |c| c.p.race.sizes.len() - 1);
     }
-    pub fn home(&mut self) {
-        self.from_history = false;
-        self.show(Screen::Home, -1);
+    /// Goes back to where people came from: the library for its lessons, where a card was opened, or else home.
+    pub fn close(&mut self) {
+        let to = match self.screen {
+            Screen::Card => self.card_from,
+            Screen::Lesson | Screen::Play | Screen::Result if self.cur.as_ref().is_some_and(|c| c.practice) => Screen::Library,
+            _ => Screen::Home,
+        };
+        if to != Screen::Result { self.from_history = false }
+        self.show(to, -1);
     }
+    pub fn library(&mut self) { self.show(Screen::Library, 1) }
     pub fn history(&mut self) {
         let back = self.screen == Screen::Result && self.from_history;
         if !back { self.month = dates::month_of(self.today()) }
@@ -731,6 +741,7 @@ impl Game {
     pub fn open_card(&mut self, day: u32) {
         let Some(card) = self.deck().into_iter().find(|x| x.day == day) else { return };
         self.card = Some(card);
+        self.card_from = self.screen;
         self.show(Screen::Card, 1);
     }
     /// Something to paste into any coding agent, so the lesson lands in people's own code.

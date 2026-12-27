@@ -65,7 +65,8 @@ fn parse(script: &str) -> VecDeque<Step> {
         let (name, arg) = step.split_once(':').unwrap_or((step, ""));
         let n = || arg.parse::<u8>().unwrap_or_else(|_| panic!("{step} needs a number"));
         let act = match name {
-            "home" => Act::Home,
+            "close" => Act::Close,
+            "library" => Act::Library,
             "read" => Act::ReadDaily,
             "daily" => Act::PlayDaily,
             "practice" => Act::Practice(n().into()),
