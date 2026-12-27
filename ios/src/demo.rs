@@ -85,6 +85,11 @@ fn parse(script: &str) -> VecDeque<Step> {
             "copy" => Act::Copy(false),
             "hunt" => Act::Hunt(n()),
             "recall" => Act::Recall(n()),
+            "settings" => Act::Settings,
+            "credits" => Act::Credits,
+            "credit" => Act::Credit(n().into()),
+            "remind" => Act::Remind(true),
+            "later" => Act::Shift(1),
             "prompt" => Act::Prompt,
             "card" => Act::Card(crate::today()),
             "pick" => {
@@ -135,4 +140,7 @@ pub const SCENES: &[Scene] = &[
     ("caught", |s| run(s, "practice:0 play try:01234 next cost:1 next agent:1")),
     ("choices", |s| run(s, "practice:1 play try:01234 next cost:0 next agent:0")),
     ("result", |s| run(s, "practice:0 play try:05234 try:14 next cost:2 cost:1 next agent:1 next")),
+    ("settings", |s| run(s, "settings")),
+    ("reminder", |s| run(s, "settings remind")),
+    ("credits", |s| run(s, "credits credit:1")),
 ];

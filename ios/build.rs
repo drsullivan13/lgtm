@@ -1,12 +1,14 @@
-//! Compiles the Blood engine and `net.m` for the target that Cargo is building and links them.
+//! Compiles the Blood engine and the Objective-C files for the target that Cargo is building and links them.
 use std::{env, path::PathBuf, process::Command};
+
+const OBJC: [&str; 2] = ["net", "remind"];
 
 fn main() {
     let engine = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap()).join("../engine");
     for file in ["main.blood", "race.blood", "package.blood"] {
         println!("cargo:rerun-if-changed={}", engine.join(file).display());
     }
-    println!("cargo:rerun-if-changed=src/net.m");
+    for file in OBJC { println!("cargo:rerun-if-changed=src/{file}.m") }
     println!("cargo:rerun-if-env-changed=BLOOD");
 
     let blood = env::var("BLOOD")
@@ -33,14 +35,21 @@ fn main() {
     println!("cargo:rustc-link-search=native={}", out.display());
     println!("cargo:rustc-link-lib=static=fl_engine");
 
-    let object = out.join("net.o");
     let run = |tool: &mut Command| assert!(tool.status().is_ok_and(|s| s.success()), "{tool:?} failed");
-    run(Command::new("xcrun").args(["--sdk", sdk, "clang", "-target", clang, "-fobjc-arc", "-Wall", "-Werror", "-Os", "-c", "src/net.m", "-o"]).arg(&object));
-    let library = out.join("libnet.a");
+    let objects = OBJC.map(|file| {
+        let object = out.join(file).with_extension("o");
+        run(Command::new("xcrun").args(["--sdk", sdk, "clang", "-target", clang, "-fobjc-arc", "-Wall", "-Werror", "-Os", "-c"])
+            .arg(format!("src/{file}.m")).arg("-o").arg(&object));
+        object
+    });
+    let library = out.join("libphone.a");
     let _ = std::fs::remove_file(&library);
-    run(Command::new("xcrun").args(["ar", "rcs"]).arg(&library).arg(&object));
-    println!("cargo:rustc-link-lib=static=net");
+    run(Command::new("xcrun").args(["ar", "rcs"]).arg(&library).args(&objects));
+    println!("cargo:rustc-link-lib=static=phone");
     println!("cargo:rustc-link-lib=framework=Foundation");
+    if sdk != "macosx" {
+        for name in ["UIKit", "UserNotifications"] { println!("cargo:rustc-link-lib=framework={name}") }
+    }
     // Leave out frameworks that nothing refers to, which with `NO_PHOTO_PICKER` in main.rs includes PhotosUI.
     println!("cargo:rustc-link-arg-bins=-Wl,-dead_strip_dylibs");
 }

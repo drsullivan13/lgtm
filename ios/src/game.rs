@@ -5,6 +5,7 @@ use crate::engine;
 use crate::lessons;
 use crate::motion::Motion;
 use crate::net::SITE;
+use crate::remind::{self, Bell, Choice as Remind};
 use crate::puzzle::{Bad, Reply, Card, Hands, Kind, Puzzle, Symptom};
 use crate::shelf::{Answer, Shelf};
 use rune::Tx;
@@ -18,6 +19,7 @@ use std::time::Duration;
 pub const APP_NAME: &str = "LGTM";
 const ANSWER: [u8; 5] = [0, 1, 2, 3, 4];
 const SAVE: &str = "progress";
+const REMIND: &str = "remind";
 /// How many mornings are downloaded early, so they also work without a connection.
 const AHEAD: u32 = 3;
 
@@ -30,6 +32,8 @@ pub enum Screen {
     Play,
     Result,
     Card,
+    Settings,
+    Credits,
 }
 
 /// How getting today's puzzle went.
@@ -150,6 +154,9 @@ pub enum Just {
     Judged,
 }
 
+/// Plans these reminders in place of the last ones. Asks for permission first if the second value is true.
+pub type Ring = Box<dyn Fn(&[Bell], bool)>;
+
 pub struct Game {
     /// One entry per day played, oldest first.
     pub log: Vec<Entry>,
@@ -188,11 +195,21 @@ pub struct Game {
     /// The screen the card was opened from.
     card_from: Screen,
     pub from_history: bool,
+    pub reminder: Remind,
+    /// The phone doesn't allow notifications from this app.
+    pub refused: bool,
+    /// They turned the reminder on from this screen.
+    pub just_reminded: bool,
+    /// Which license is open to read.
+    pub credit: Option<usize>,
+    /// The screen the settings were opened from.
+    settings_from: Screen,
     pub motion: Motion,
     /// The phone asks for less motion. The view keeps this up to date.
     pub calm: Cell<bool>,
     clock: fn() -> u32,
     fetch: Box<dyn Fn(u32)>,
+    ring: Ring,
     opened: bool,
     minutes: i64,
     shown_day: u32,
@@ -336,12 +353,19 @@ impl Game {
         Game {
             log, daily, runs, recall, asked, topping: vec![], cur: None, got: if shelf.get(today).is_some() { Got::Ready } else { Got::Loading },
             screen: Screen::Home, visit: 0, turn: 0, frame: 0, size: 0, month: 0, just: None, shared: None, copied: None,
-            answers: false, prompt: false, card: None, card_from: Screen::Library, from_history: false, motion: Motion::default(), calm: Cell::new(false),
+            answers: false, prompt: false, card: None, card_from: Screen::Library, from_history: false,
+            reminder: prefs.get::<String>(REMIND).map_or(Remind::Unasked, |t| Remind::read(&t)), refused: false, just_reminded: false,
+            credit: None, settings_from: Screen::Library, ring: Box::new(|_, _| {}), motion: Motion::default(), calm: Cell::new(false),
             clock, fetch, opened: false, minutes: -1, shown_day: today, prefs, shelf,
         }
     }
 
+    /// `ring` plans the reminders. What the phone says goes to `rang`.
+    pub fn with_reminders(self, ring: Ring) -> Game { Game { ring, ..self } }
+
     pub fn today(&self) -> u32 { (self.clock)() }
+    /// Nobody has finished a daily puzzle on this phone yet, so the rounds explain themselves.
+    pub fn newcomer(&self) -> bool { self.log.is_empty() }
     pub fn saved_ok(&self) -> bool { self.prefs.last_save_ok() && self.prefs.is_persistent() }
     pub fn entry(&self, day: u32) -> Option<&Entry> { self.log.iter().find(|e| e.day == day) }
     pub fn puzzle(&self, day: u32) -> Option<&Arc<Puzzle>> { self.shelf.get(day) }
@@ -369,6 +393,8 @@ impl Game {
         self.shelf.get(day).is_some() && (self.entry(day).is_some() || self.daily.as_ref().is_some_and(|m| m.day == day && m.started()))
     }
     #[cfg(test)]
+    pub fn set_ring(&mut self, ring: Ring) { self.ring = ring }
+    #[cfg(test)]
     pub fn stocked(&mut self, day: u32, text: &str) { self.shelf.put(day, text).expect("a good puzzle") }
     /// Gets today's puzzle, then the next few mornings.
     pub fn open(&mut self) {
@@ -376,6 +402,7 @@ impl Game {
         self.shown_day = day;
         self.got = if self.shelf.get(day).is_some() { Got::Ready } else { Got::Loading };
         self.want(day);
+        self.ring(false);
     }
     fn want(&mut self, day: u32) {
         // Today's puzzle can't change any more, so go on to the mornings after it.
@@ -388,6 +415,7 @@ impl Game {
     fn top_up(&mut self) {
         self.topping = self.log.iter().map(|e| e.day).filter(|day| self.shelf.get(*day).is_some_and(|p| matches!(p.kind, Kind::Case(..)) && p.recall.is_none())).collect();
         self.top_up_next();
+        self.ring(false); // Now with the titles of the next mornings.
     }
     fn top_up_next(&self) {
         if let Some(day) = self.topping.last() { (self.fetch)(*day) }
@@ -432,8 +460,9 @@ impl Game {
     /// The app can stay open overnight, so look for a new day when it comes back.
     pub fn came_back(&mut self) {
         let new = self.today() != self.shown_day;
-        if new && matches!(self.screen, Screen::Home | Screen::Library | Screen::Result | Screen::History | Screen::Card) { self.show(Screen::Home, 0) }
+        if new && !matches!(self.screen, Screen::Lesson | Screen::Play) { self.show(Screen::Home, 0) }
         if new || self.got == Got::Offline { self.open() }
+        else if self.refused { self.ring(false) } // They may have just allowed it in the phone's settings.
     }
 
     // Scores.
@@ -496,6 +525,8 @@ impl Game {
         self.turn = turn;
         self.visit += 1;
         self.just = None;
+        self.just_reminded = false;
+        self.credit = None;
         self.shared = None;
         self.copied = None;
         self.answers = false;
@@ -507,6 +538,8 @@ impl Game {
     pub fn close(&mut self) {
         let to = match self.screen {
             Screen::Card => self.card_from,
+            Screen::Settings => self.settings_from,
+            Screen::Credits => Screen::Settings,
             Screen::Lesson | Screen::Play | Screen::Result if self.cur.as_ref().is_some_and(|c| c.practice) => Screen::Library,
             _ => Screen::Home,
         };
@@ -695,6 +728,47 @@ impl Game {
         Some(())
     }
 
+    // The morning reminder.
+
+    /// Plans the next two weeks, without today if it's been played. The phone skips a time that has passed.
+    fn ring(&self, ask: bool) {
+        let Remind::At(at) = self.reminder else { return };
+        let today = self.today();
+        let bells: Vec<_> = (today..today + remind::DAYS).filter(|day| self.entry(*day).is_none()).map(|day| {
+            let body = self.shelf.get(day).map_or_else(|| format!("{APP_NAME} #{} is waiting for you.", no(day)), |p| format!("{}. {}", p.title, p.hook));
+            Bell { day, at, body }
+        }).collect();
+        (self.ring)(&bells, ask);
+    }
+    /// The phone has said whether it allows reminders.
+    pub fn rang(&mut self, allowed: bool) { self.refused = !allowed }
+    fn choose(&mut self, to: Remind, ask: bool) {
+        self.reminder = to;
+        // If it can't be saved, it's right until the app closes.
+        let _ = self.prefs.set(REMIND, &to.write());
+        if to == Remind::Off { (self.ring)(&[], false) } else { self.ring(ask) }
+    }
+    pub fn remind(&mut self, on: bool) {
+        self.just_reminded = on;
+        self.choose(if on { Remind::At(remind::USUAL) } else { Remind::Off }, on);
+    }
+    pub fn can_shift(&self, by: i32) -> bool { self.shifted(by).is_some() }
+    fn shifted(&self, by: i32) -> Option<u32> {
+        let Remind::At(at) = self.reminder else { return None };
+        at.checked_add_signed(by * remind::STEP as i32).filter(|at| *at < 1440)
+    }
+    /// Moves the reminder half an hour earlier or later.
+    pub fn shift(&mut self, by: i32) -> Option<u32> {
+        let at = self.shifted(by)?;
+        self.choose(Remind::At(at), false);
+        Some(at)
+    }
+    pub fn settings(&mut self) {
+        self.settings_from = self.screen;
+        self.show(Screen::Settings, 1);
+    }
+    pub fn credits(&mut self) { self.show(Screen::Credits, 1) }
+
     // Pattern cards.
 
     /// One card for each pattern people have played, latest first.
@@ -781,6 +855,7 @@ A habit I’m building: {}", p.topic, p.cue, p.tip))
                 self.log.sort_by_key(|e| e.day);
             }
             self.daily = self.daily.take().filter(|m| m.day != c.m.day);
+            self.ring(false); // Not today any more.
         }
         self.save();
         self.from_history = false;

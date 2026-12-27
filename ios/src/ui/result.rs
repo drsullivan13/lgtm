@@ -42,6 +42,7 @@ pub fn result(s: &Game, c: &Play, k: &Look) -> El {
         .child(opener(k, "See the answers", s.answers, Act::Answers, k.ink).key("answers").px(8.0)).children(s.answers.then(|| answers(c, k).px(8.0).pb(8.0)));
     let left = dates::minutes_left();
     let body = page(k).child(share).child(went).children(today.then(|| recall(s, k)).flatten()).child(to_agent(s, k, &p.tip)).children(card).child(details)
+        .children(today.then(|| settings::offer(s, k)).flatten())
         .children(today.then(|| {
             let start = format!("Puzzle {} arrives in {} h {} min", no(day) + 1, left / 60, left % 60);
             match s.puzzle(day + 1) {

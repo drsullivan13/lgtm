@@ -17,6 +17,34 @@ pub fn round(s: &Game, c: &Play, k: &Look) -> El {
     }
 }
 
+/// The page of a round, with a hint on the first daily puzzle someone ever plays.
+fn sheet(s: &Game, c: &Play, k: &Look) -> El {
+    let first = !c.practice && s.newcomer() && !c.over() && c.m.verdict.is_none() && s.motion.flip().is_none();
+    page(k).children(first.then(|| {
+        let start = "First time?";
+        row().border_sides([0.0, 0.0, 0.0, 4.0], k.disc).pl(12.0).py(2.0).key("first")
+            .child(k.body(format!("{start} {}", hint_for(c))).spans(vec![rune::Span::new(0, start.len()).weight(700.0)]).grow(1.0).min_w(0.0))
+    }))
+}
+/// The website has the same words.
+fn hint_for(c: &Play) -> String {
+    let order = c.p.cost.options.iter().any(|o| o.starts_with("O("));
+    match (&c.p.kind, c.m.stage) {
+        (Kind::Case(..), 0) if order => "Compare the numbers from row to row. O(\u{a0}) is short for how the work grows with the data: with O(n), twice the data means twice the work.".into(),
+        (Kind::Case(..), 0) => "Compare the numbers from row to row. How they grow tells you what the code is doing.".into(),
+        (Kind::Case(..), 1) => "Do this step yourself, the way the better code would. Tap to choose, and tap again to undo.".into(),
+        (Kind::Build(_), 0) => format!("Put the lines in order. After you check, {} is the right line in the right place, {} belongs in another slot, and {} is a trap.", MARKS[2], MARKS[1], MARKS[0]),
+        (Kind::Build(_), 1) if order => "O(\u{a0}) is short for how time or memory grows with the data: O(1) stays the same, and O(n) doubles when the data doubles.".into(),
+        (Kind::Build(_), 1) => "Think about how it grows when the data doubles.".into(),
+        (Kind::Build(_), _) => "Agents write code that looks right. Your job is to know when it isn’t.".into(),
+        (Kind::Review(..), 0) => "Read the code the way you’d read a teammate’s, and tap the line that worries you.".into(),
+        (Kind::Review(..), 1) => "Think about what happens to that line when there’s a lot more data.".into(),
+        (_, 2) => "This is the message your agent gets. Right choices stay, so you only fix the ones that were wrong.".into(),
+        (Kind::Review(..), _) => format!("{APP_NAME} means “looks good to me”: ship it. “Not yet” means you think there’s a bug."),
+        (Kind::Case(..), _) => format!("Read it like a teammate’s code. {APP_NAME} means “looks good to me”: ship it. “Not yet” means you think there’s a bug."),
+    }
+}
+
 fn top(k: &Look, title: &str, c: &Play) -> El { bar(k, title, Some((c.m.stage + 1, c.p.rounds()))) }
 fn right(s: &Game, i: u8) -> bool { s.just == Some(Just::Right(i)) }
 fn wrong(s: &Game, i: u8) -> bool { s.just == Some(Just::Wrong(i)) }
@@ -116,7 +144,7 @@ fn build(s: &Game, c: &Play, l: &Build, k: &Look) -> El {
             e.children((!hint.is_empty()).then(|| k.words(hint, 13.0, 600.0, 1.2).color(ink).mt(3.0)))
         }))
     };
-    let body = page(k).child(k.body(&l.task)).child(code).child(tries).child(below);
+    let body = sheet(s, c, k).child(k.body(&l.task)).child(code).child(tries).child(below);
     let foot = if done { dock(k, "Next: what does it cost?", Act::Stage, true) } else {
         let left = if c.left() == 1 { "Last try".into() } else { format!("{} tries left", c.left()) };
         dock(k, format!("Check it. {left}"), Act::Check, m.ready() && flip.is_none())
@@ -174,9 +202,9 @@ fn cost(s: &Game, c: &Play, k: &Look) -> El {
         Kind::Case(..) => ("Read the signs", "Next: work out a better way"),
     };
     let body = match &p.kind {
-        Kind::Build(b) => page(k).child(code(k, &finished(b), None).key("peek")),
-        Kind::Review(pr, _) => page(k).child(code(k, &pr.code, Some(pr.answer.into())).key("peek")),
-        Kind::Case(x, ..) => page(k).child(said(k, "Your app, this morning").child(k.body(&x.say))).child(chart(k, &x.bars, 0.0, |_, b, track| (
+        Kind::Build(b) => sheet(s, c, k).child(code(k, &finished(b), None).key("peek")),
+        Kind::Review(pr, _) => sheet(s, c, k).child(code(k, &pr.code, Some(pr.answer.into())).key("peek")),
+        Kind::Case(x, ..) => sheet(s, c, k).child(said(k, "Your app, this morning").child(k.body(&x.say))).child(chart(k, &x.bars, 0.0, |_, b, track| (
             el().w(track).h(26.0).radius(7.0).fill(k.boxed).child(el().w((track * b.part).max(2.0)).h(26.0).radius(7.0).fill(k.disc)),
             number(k, &b.before), b.before.clone(),
         ))),
@@ -264,7 +292,7 @@ fn steer(s: &Game, c: &Play, b: &Build, k: &Look) -> El {
     } else {
         col().gap(9.0).children(c.m.opts.iter().map(|i| answer(s, k, q, *i, c, picks, false, "×", Act::Steer(*i))))
     };
-    let body = page(k).child(said(k, "Your agent says").child(k.body(&b.say))).child(k.ask(&q.ask)).child(answers);
+    let body = sheet(s, c, k).child(said(k, "Your agent says").child(k.body(&b.say))).child(k.ask(&q.ask)).child(answers);
     if !done {
         let left = k.soft(if picks.is_empty() { "Two tries." } else { "Not that one. One try left." });
         return screen(top(k, "Check your agent", c), body.child(left), None);
@@ -297,7 +325,7 @@ fn find(s: &Game, c: &Play, pr: &Pull, k: &Look) -> El {
         let e = if let Some(fill) = fill { e.fill(fill) } else { e };
         react(s, if told { e.border(2.5, k.disc) } else { e }, n).key(format!("line-{i}"))
     });
-    let body = page(k).child(said(k, "Your agent opened a pull request").child(k.title(&pr.name, 24.0).mt(2.0).mb(4.0)).child(k.body(&pr.say)))
+    let body = sheet(s, c, k).child(said(k, "Your agent opened a pull request").child(k.title(&pr.name, 24.0).mt(2.0).mb(4.0)).child(k.body(&pr.say)))
         .child(k.ask(&pr.ask)).child(col().fill(k.boxed).radius(16.0).padding(6.0).gap(2.0).children(lines));
     if !done {
         let left = if m.find.is_empty() { "Tap a line. You have four tries.".into() } else {
@@ -336,7 +364,7 @@ fn hands(s: &Game, c: &Play, h: &Hands, k: &Look) -> El {
         if mine != h.drop { play(e.fill(k.hit), POP, right(s, 0)).children(words(&under, k.white, k.white, false)) }
             else { play(e.fill(k.line), POP, right(s, 0)).children(words(&under, k.ink, k.soft, h.drop)) }
     });
-    let body = page(k).child(k.ask(&h.ask)).child(k.soft(&h.say)).child(play(row().gap(gap), SHAKE, wrong(s, 0)).children(things));
+    let body = sheet(s, c, k).child(k.ask(&h.ask)).child(k.soft(&h.say)).child(play(row().gap(gap), SHAKE, wrong(s, 0)).children(things));
     if !done {
         let words = match m.hands.last() {
             None => "You have three tries.".to_owned(),
@@ -363,7 +391,7 @@ fn comment(s: &Game, c: &Play, r: &Reply, k: &Look) -> El {
         let mine = col().fill(k.sun).corners([18.0, 4.0, 18.0, 18.0]).px(16.0).py(14.0).gap(8.0)
             .child(k.words("You", 15.0, 700.0, 1.5).color(k.on_sun).mb(-8.0))
             .children(r.parts.iter().map(|x| k.body(&x.options[usize::from(x.answer)]).color(k.on_sun)));
-        let body = page(k).child(k.ask(head)).child(mine)
+        let body = sheet(s, c, k).child(k.ask(head)).child(mine)
             .child(row().flex_wrap().gaps(8.0, 16.0).children(m.sends.iter().map(|x| squares(&marks(x), k.turn != 0, k))))
             .child(note(k).child(k.title("Why it works", 20.0)).child(k.body(&r.why)));
         return screen(top(k, title, c), body, Some(dock(k, "Next: read the reply", Act::Stage, true)));
@@ -390,7 +418,7 @@ fn comment(s: &Game, c: &Play, r: &Reply, k: &Look) -> El {
             play(play(e, POP, fresh && choice == Choice::Right), SHAKE, fresh && choice == Choice::Wrong).key(format!("pick-{i}-{j}"))
         }))
     });
-    let body = page(k).child(k.ask(head)).child(k.soft(words)).children(parts);
+    let body = sheet(s, c, k).child(k.ask(head)).child(k.soft(words)).children(parts);
     screen(top(k, title, c), body, Some(dock(k, "Send to your agent", Act::Post, m.pick.iter().all(Option::is_some))))
 }
 
@@ -441,7 +469,7 @@ fn verdict(s: &Game, c: &Play, r: &Reply, k: &Look) -> El {
     let stamping = s.motion.stamping();
     if c.m.verdict.is_none() || stamping {
         let shown = code(k, &r.code, None).children(stamping.then(|| stamp(k, APP_NAME, true, true)));
-        let body = page(k).child(reply()).child(shown.key("code"))
+        let body = sheet(s, c, k).child(reply()).child(shown.key("code"))
             .child(k.ask("Is it ready to merge?").key("ask")).child(k.soft("You get one shot. Agents can fix one thing and break another.").key("rule"));
         let buttons = row().gap(10.0)
             .child(k.outline("Not yet", Act::Judge(false), k.ink).key("no").grow(1.0).flex_basis(0.0))
@@ -453,7 +481,7 @@ fn verdict(s: &Game, c: &Play, r: &Reply, k: &Look) -> El {
     let word = match (r.ok, won) { (true, true) => APP_NAME, (true, false) => "Too careful", (false, true) => "Bug caught", (false, false) => "Bug shipped" };
     let shown = play(patched(k, r).child(stamp(k, word, won, now)), SHAKE, now && !won);
     let head = format!("{} {}", if won { "✓" } else { "×" }, judged(c));
-    let body = page(k).child(reply()).child(shown.key("code"))
+    let body = sheet(s, c, k).child(reply()).child(shown.key("code"))
         .child(why(k, head, &r.verdict, now).border(3.0, if won { k.hit } else { k.disc }));
     let body = if let Kind::Case(x, ..) = &c.p.kind { body.child(recovery(s, x, r.ok, k)) } else { body };
     screen(top(k, "Merge it?", c), body, Some(dock(k, "See your score", Act::Stage, true)))
@@ -481,7 +509,7 @@ fn hunt(s: &Game, c: &Play, r: &Reply, k: &Look) -> El {
         play(e, SHAKE, wrong(s, n)).key(format!("hunt-{i}"))
     });
     let code = play(col().fill(k.boxed).radius(16.0).padding(6.0).gap(2.0), SHAKE, now && !blocked).children(lines);
-    screen(top(k, "Merge it?", c), page(k).child(play(alarm, if blocked { POP } else { SLAM }, now)).child(code.key("lines")).pb(24.0 + k.safe[2]), None)
+    screen(top(k, "Merge it?", c), sheet(s, c, k).child(play(alarm, if blocked { POP } else { SLAM }, now)).child(code.key("lines")).pb(24.0 + k.safe[2]), None)
 }
 
 /// The payoff: the same chart as in round 1, after the fix.
