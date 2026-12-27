@@ -120,8 +120,9 @@ export async function sync(S, save) {
   const learned = Object.entries(recall).filter(([day, r]) => { const t = fresh.get(day); return !t || t.on !== r.on || t.right !== r.right || t.ever !== r.ever; });
   save();
 
+  // A day in the future is from a clock that was wrong. The server would refuse it, and the rest with it.
   const there = new Set(days.map(r => r.day));
-  await add('results', S.log.filter(e => !there.has(e.day)).map(({ day, score, ...data }) => ({ day, score, data })));
+  await add('results', S.log.filter(e => !there.has(e.day) && e.day >= 20800 && e.day <= Date.now() / 864e5 + 1).map(({ day, score, ...data }) => ({ day, score, data })));
   await add('recalls', learned.map(([day, r]) => ({ day: Number(day), asked_on: r.on, streak: r.right, ever: r.ever })), 'merge-duplicates');
   await add('runs', mine.map(([lesson, score, id]) => ({ id, lesson, score })));
   return changed;

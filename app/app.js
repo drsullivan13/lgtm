@@ -507,7 +507,7 @@ function steer(c, l) {
 // The text people paste to friends. It never gives away an answer.
 const VERDICTS = [[100, 'Safe to ship on a Friday'], [80, 'Approved with one nit'], [60, 'Works on my machine'], [40, 'Passed after I re-ran CI'], [0, 'Rolled back before standup']];
 const verdictFor = (score, bug) => bug ? 'Shipped it, bug included' : VERDICTS.find(v => score >= v[0])[1];
-const bugIn = e => e.id === undefined && shelf[e.day] ? shippedBug(e.play, shelf[e.day]) : false;
+const bugIn = e => e.id === undefined && e.play && shelf[e.day] ? shippedBug(e.play, shelf[e.day]) : false;
 function shareText() {
   const c = cur, p = content(c), s = solved(c, p), total = final(c, p), run = streak(), r = p.race;
   const priced = ['Sent the cloud bill to finance', 'Priced it first try', 'Priced it on the second guess'][s[1]];
@@ -586,14 +586,22 @@ const acts = {
   async login(_, b) { b.disabled = true; try { await account.leave(b.dataset.p); } catch { trouble = 'This browser can’t log in. Private browsing can cause that.'; show('account', 0); } },
   async logout(_, b) {
     b.disabled = true;
-    try { await account.sync(S, save); } catch { if (account.user()) { trouble = 'Your latest progress isn’t saved yet, so you’re still logged in. Check your connection and try again.'; return show('account', 0); } }
+    try { await account.sync(S, save); } catch {
+      if (!account.user()) await acts.account();
+      trouble = account.user() ? 'Your latest progress isn’t saved yet, so you’re still logged in. Check your connection and try again.' : 'Your login had already ended, so your latest progress is only in this browser. Log in again to save it.';
+      return show('account', 0);
+    }
     await account.logOut(); S = { log: [], daily: null, runs: [] }; save(); say('Logged out.'); show('home', -1);
   },
   async remove(_, b) {
     if (!b.dataset.sure) { b.dataset.sure = 1; b.textContent = 'Tap again to delete it for good'; return; }
     b.disabled = true;
+    const apple = account.user()?.from === 'Apple';
     try { await account.remove(); } catch { trouble = 'Your account wasn’t deleted. Check your connection and try again.'; return show('account', 0); }
-    delete S.owner; save(); say('Your account is deleted.'); show('home', -1);
+    delete S.owner; save(); say('Your account is deleted.');
+    if (!apple) return show('home', -1);
+    // Only the iPhone app can tell Apple by itself.
+    await acts.account(); trouble = 'Your account is deleted. One step is left: in your Apple Account settings, open Sign in with Apple and remove LGTM.'; show('account', 0);
   },
   history() { if (view === 'home') month = null; held = null; show('history', view === 'result' ? -1 : 1); },
   month(v) { month += v; show('history', 0); app.querySelector(`[data-do=month][data-v="${v}"]:enabled, [data-do=month]:enabled`)?.focus({ preventScroll: true }); },
@@ -602,7 +610,7 @@ const acts = {
   daily() { begin(); show('play'); },
   practice(v) { if (cur?.practice && cur.id === v && !cur.done) { frame = 0; return show('lesson'); } begin(v); frame = 0; show('lesson'); },
   play() { show('play'); },
-  result(day) { const e = entry(day); if (!e) return; held = view === 'history' ? 'history' : null; cur = { ...e.play, day, practice: false, ...(e.id === undefined ? {} : { id: e.id }) }; show('result'); countUp(); },
+  result(day) { const e = entry(day); if (!e || !e.play && e.id === undefined) return; held = view === 'history' ? 'history' : null; cur = { ...e.play, day, practice: false, ...(e.id === undefined ? {} : { id: e.id }) }; show('result'); countUp(); },
   frame(v) { frame += v; show('lesson', 0); app.querySelector(`[data-do=frame][data-v="${v}"]:enabled, [data-do=frame]:enabled`)?.focus({ preventScroll: true }); say(content(cur).viz[frame].t); pop('.cell', 'pop'); },
   slot(v) { const c = cur; c.slots[v] = null; c.next = v; save(); show('play', 0); app.querySelector(`[data-do=slot][data-v="${v}"]`)?.focus({ preventScroll: true }); },
   tile(v) {

@@ -55,6 +55,11 @@ Logging in is optional and keeps people's results in sync between their devices.
 [Supabase](https://supabase.com), and `supabase/migrations/` has the tables and the rules for who can see what. While `HOST` in
 `account.js` is empty, the app doesn't mention accounts. Only the logins that are switched on in Supabase are offered.
 
+The iPhone app does the same in `ios/src/account.rs`, which has its own `HOST`. `account.m` opens the system's login sheets. When
+someone deletes an account that uses Apple, the app asks Apple for a fresh code, and `supabase/functions/revoke-apple` uses it to
+take LGTM off their Apple Account. That function needs three secrets, listed at its top. A build with Sign in with Apple has to be
+signed with `ios/LGTM.entitlements`.
+
 ## The iPhone app
 
 Needs Xcode, Blood 0.0.23 and Rust with the `aarch64-apple-ios-sim` target.

@@ -2,10 +2,12 @@
   "$schema": "https://supabase.com/schemas/config/v1.json",
   "project_id": "lgtm",
   "auth": {
-    // Where people come back to after logging in. The second address is for local testing.
+    // Where people come back to after logging in: the website, the iPhone app, and a copy for testing.
     "site_url": "https://drsullivan13.github.io/lgtm/",
-    "additional_redirect_urls": ["https://drsullivan13.github.io/lgtm/", "http://localhost:8123/"],
+    "additional_redirect_urls": ["https://drsullivan13.github.io/lgtm/", "com.drsullivan13.lgtm://login", "http://localhost:8123/"],
     // People log in with Google, GitHub or Apple only. Those are switched on in the Supabase dashboard, where their secrets are.
     "email": { "enabled": false }
-  }
+  },
+  // It checks the login by itself.
+  "functions": { "revoke-apple": { "verify_jwt": false } }
 }
