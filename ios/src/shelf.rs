@@ -43,12 +43,18 @@ impl Shelf {
     /// The card for a pattern, from any puzzle that has one.
     pub fn card(&self, topic: &str) -> Option<&Arc<Puzzle>> { self.held.values().find(|p| p.topic == topic && p.card.is_some()) }
 
+    /// Whether this puzzle came before takeaways, cards or recall questions, which the website has by now.
+    pub fn lacks(&self, day: u32) -> bool {
+        // A lesson from the library that filled in for a day never gets one.
+        self.get(day).is_some_and(|p| p.takeaway.is_none() && !lessons::all().lessons.iter().any(|l| Arc::ptr_eq(l.puzzle(), p)))
+    }
+
     pub fn put(&mut self, day: u32, text: &str) -> Result<(), Bad> {
         let puzzle = puzzle::read(text)?;
         if self.get(day).is_none_or(|p| **p != puzzle) { self.keep(day, Arc::new(puzzle), text) }
         Ok(())
     }
-    /// Adds a pattern card and a recall question to a puzzle from before they existed.
+    /// Adds a takeaway, a pattern card and a recall question to a puzzle from before they existed.
     pub fn top_up(&mut self, day: u32, text: &str) {
         let Some(old) = self.file(day).and_then(|f| std::fs::read_to_string(f).ok()) else { return };
         let Some(text) = puzzle::topped_up(&old, text) else { return };

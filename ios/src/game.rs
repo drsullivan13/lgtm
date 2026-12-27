@@ -195,6 +195,8 @@ pub struct Game {
     /// The screen the card was opened from.
     card_from: Screen,
     pub from_history: bool,
+    /// The lesson was opened from a result, so it leads back there.
+    pub again: bool,
     pub reminder: Remind,
     /// The phone doesn't allow notifications from this app.
     pub refused: bool,
@@ -353,7 +355,7 @@ impl Game {
         Game {
             log, daily, runs, recall, asked, topping: vec![], cur: None, got: if shelf.get(today).is_some() { Got::Ready } else { Got::Loading },
             screen: Screen::Home, visit: 0, turn: 0, frame: 0, size: 0, month: 0, just: None, shared: None, copied: None,
-            answers: false, prompt: false, card: None, card_from: Screen::Library, from_history: false,
+            answers: false, prompt: false, card: None, card_from: Screen::Library, from_history: false, again: false,
             reminder: prefs.get::<String>(REMIND).map_or(Remind::Unasked, |t| Remind::read(&t)), refused: false, just_reminded: false,
             credit: None, settings_from: Screen::Library, ring: Box::new(|_, _| {}), motion: Motion::default(), calm: Cell::new(false),
             clock, fetch, opened: false, minutes: -1, shown_day: today, prefs, shelf,
@@ -411,9 +413,9 @@ impl Game {
     fn next_morning(&mut self, after: u32) {
         if after < self.today() + AHEAD { self.want(after + 1) } else { self.top_up() }
     }
-    /// Puzzles played before cards and recall questions existed get them now.
+    /// Puzzles played before takeaways, cards and recall questions existed get them now.
     fn top_up(&mut self) {
-        self.topping = self.log.iter().map(|e| e.day).filter(|day| self.shelf.get(*day).is_some_and(|p| matches!(p.kind, Kind::Case(..)) && p.recall.is_none())).collect();
+        self.topping = self.log.iter().map(|e| e.day).filter(|day| self.shelf.lacks(*day)).collect();
         self.top_up_next();
         self.ring(false); // Now with the titles of the next mornings.
     }
@@ -524,6 +526,7 @@ impl Game {
         self.screen = screen;
         self.turn = turn;
         self.visit += 1;
+        self.again = false;
         self.just = None;
         self.just_reminded = false;
         self.credit = None;
@@ -534,12 +537,14 @@ impl Game {
         self.motion.stop();
         self.size = self.cur.as_ref().map_or(0, |c| c.p.race.sizes.len() - 1);
     }
-    /// Goes back to where people came from: the library for its lessons, where a card was opened, or else home.
+    /// Goes back to where people came from: the library for its lessons, the result for a lesson read again,
+    /// where a card was opened, or else home.
     pub fn close(&mut self) {
         let to = match self.screen {
             Screen::Card => self.card_from,
             Screen::Settings => self.settings_from,
             Screen::Credits => Screen::Settings,
+            Screen::Lesson if self.again => Screen::Result,
             Screen::Lesson | Screen::Play | Screen::Result if self.cur.as_ref().is_some_and(|c| c.practice) => Screen::Library,
             _ => Screen::Home,
         };
@@ -607,6 +612,17 @@ impl Game {
         self.from_history = self.screen == Screen::History;
         self.cur = Some(play);
         self.show(Screen::Result, 1);
+    }
+    /// Opens the lesson from its result.
+    pub fn review(&mut self) {
+        self.frame = 0;
+        self.show(Screen::Lesson, 1);
+        self.again = true;
+    }
+    /// The latest days with something to take away, newest first.
+    pub fn learned(&self) -> Vec<(u32, &Arc<Puzzle>)> {
+        self.log.iter().rev().filter(|e| e.day >= dates::FIRST && self.past(e.day).is_some_and(|c| c.p.takeaway.is_some()))
+            .filter_map(|e| Some((e.day, self.shelf.get(e.day)?))).take(5).collect()
     }
 
     // Moves. Each returns nothing if the move can't be made now.
