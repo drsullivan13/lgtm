@@ -470,7 +470,7 @@ fn fullness(lines: usize) -> String { if lines == 5 { "Full sun. You own this on
 /// The front of a pattern card, to tap. The sun in its corner fills up.
 fn front(k: &Look, topic: &str, words: &str, lines: usize, day: u32) -> El {
     press(row(), Act::Card(day)).label(format!("{topic}. {}", if words.starts_with(&fullness(lines)) { words.to_owned() } else { format!("{} {words}", fullness(lines)) }))
-        .radius(16.0).fill(k.sun).border_sides([0.0, 0.0, 10.0, 0.0], k.disc).pl(16.0).pr(14.0).gap(12.0)
+        .radius(16.0).fill(k.sun).border_sides([0.0, 0.0, 10.0, 0.0], k.disc).pl(16.0).pr(14.0).pb(10.0).gap(12.0)
         .child(col().py(16.0).gap(4.0).grow(1.0).min_w(0.0).child(k.words(topic, 20.0, 700.0, 1.3).color(k.on_sun)).child(k.body(words).color(k.on_sun)))
         .child(col().self_end().child(sun(k, lines, 66.0, false)))
 }
