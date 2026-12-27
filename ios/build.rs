@@ -41,4 +41,6 @@ fn main() {
     run(Command::new("xcrun").args(["ar", "rcs"]).arg(&library).arg(&object));
     println!("cargo:rustc-link-lib=static=net");
     println!("cargo:rustc-link-lib=framework=Foundation");
+    // Leave out frameworks that nothing refers to, which with `NO_PHOTO_PICKER` in main.rs includes PhotosUI.
+    println!("cargo:rustc-link-arg-bins=-Wl,-dead_strip_dylibs");
 }

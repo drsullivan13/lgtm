@@ -1,6 +1,6 @@
 [package]
 name = "lgtm"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 publish = false
 
@@ -13,7 +13,15 @@ name = "lgtm"
 path = "src/main.rs"
 
 [dependencies]
-rune = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75", features = ["woff2"] }
+# Only the parts of Rune that the app uses, so there's less to load when it opens. `desktop-shell` has the share sheet,
+# and `png` has the emoji.
+rune = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75", default-features = false, features = [
+    "aat", "accessibility", "autohint", "desktop-shell", "embedded-sans", "json", "layer-effects", "metal-backend",
+    "partial-damage", "png", "retained-paint", "text-full", "tt-hinting", "uber-shaders", "woff2",
+] }
+
+[dev-dependencies]
+rune = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75", default-features = false, features = ["headless"] }
 
 [features]
 # Records how long each step of the launch took. Never in a build that ships.
@@ -26,5 +34,9 @@ incremental = false
 
 [profile.dev.package."*"]
 opt-level = 1
+
+# A smaller download.
+[profile.release]
+strip = "symbols"
 
 [workspace]
