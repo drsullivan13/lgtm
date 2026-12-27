@@ -26,6 +26,9 @@ struct World {
     count: u32,
     revoked: u32,
     apple_works: bool,
+    google: bool,
+    /// Whether the phone finds out where GitHub's page is.
+    leads: bool,
     calls: Vec<String>,
 }
 
@@ -42,7 +45,7 @@ fn web64(bytes: &[u8]) -> String {
 
 impl World {
     fn new() -> Shared {
-        Rc::new(RefCell::new(World { online: true, who: "ada", cancel: false, logins: BTreeMap::new(), accounts: BTreeMap::new(), hash: String::new(), lasts: 3600, count: 0, revoked: 0, apple_works: true, calls: vec![] }))
+        Rc::new(RefCell::new(World { online: true, who: "ada", cancel: false, logins: BTreeMap::new(), accounts: BTreeMap::new(), hash: String::new(), lasts: 3600, count: 0, revoked: 0, apple_works: true, google: false, leads: true, calls: vec![] }))
     }
     fn login(&mut self, who: &'static str, from: &str) -> (u16, String) {
         self.count += 1;
@@ -52,6 +55,15 @@ impl World {
         (200, format!(r#"{{"access_token":"token-{who}","refresh_token":"{again}","expires_in":{},"user":{{"id":"id-{who}","email":"{who}@example.com","app_metadata":{{"provider":"{from}","providers":["{from}"]}},"user_metadata":{{"user_name":"{who}"}}}}}}"#, self.lasts))
     }
     fn answer(&mut self, r: &Request) -> (u16, String) {
+        if r.url == "https://oauth2.googleapis.com/token" {
+            let form = r.body.as_deref().unwrap();
+            let secret = form.split_once("&code_verifier=").unwrap().1;
+            assert_eq!(form, format!("grant_type=authorization_code&client_id=7-lgtm.apps.googleusercontent.com&redirect_uri=com.googleusercontent.apps.7-lgtm%3A%2Foauth2redirect&code=g%2F1&code_verifier={secret}"));
+            assert_eq!(web64(&rune_sha::sha256(secret.as_bytes())), self.hash);
+            assert!(r.headers.iter().all(|h| h.0 == "content-type"), "Google gets nothing of the server's");
+            self.hash = rune_sha::hex_lower(&rune_sha::sha256(secret.as_bytes()));
+            return (200, r#"{"id_token":"from-google","access_token":"with-it"}"#.into());
+        }
         let path = r.url.strip_prefix("https://server.test").expect("only the server is called");
         self.calls.push(format!("{} {}", r.method, path.split('?').next().unwrap()));
         let header = |name| r.headers.iter().find(|h| h.0 == name).map(|h| h.1.as_str());
@@ -59,14 +71,16 @@ impl World {
         let body = r.body.as_ref().map(|b| parse_owned(b).unwrap());
         let hashed = |key| rune_sha::sha256(text(body.as_ref().unwrap(), key).as_bytes());
         match path {
-            "/auth/v1/settings" => return (200, r#"{"external":{"apple":true,"google":false,"github":true,"email":false}}"#.into()),
+            "/auth/v1/settings" => return (200, format!(r#"{{"external":{{"apple":true,"google":{},"github":true,"email":false}}}}"#, self.google)),
             "/auth/v1/token?grant_type=pkce" => {
                 if web64(&hashed("code_verifier")) != self.hash || text(body.as_ref().unwrap(), "auth_code") != "c/1" { return (400, "{}".into()) }
                 return self.login(self.who, "github");
             }
             "/auth/v1/token?grant_type=id_token" => {
                 if rune_sha::hex_lower(&hashed("nonce")) != self.hash { return (400, "{}".into()) }
-                return self.login(self.who, "apple");
+                let from = text(body.as_ref().unwrap(), "provider").to_owned();
+                if from == "google" { assert_eq!((text(body.as_ref().unwrap(), "id_token"), text(body.as_ref().unwrap(), "access_token")), ("from-google", "with-it")) }
+                return self.login(self.who, &from);
             }
             "/auth/v1/token?grant_type=refresh_token" => {
                 let who = self.logins.remove(text(body.as_ref().unwrap(), "refresh_token"));
@@ -102,9 +116,27 @@ impl crate::account::Phone for Wires {
         let mut w = self.0.borrow_mut();
         w.online.then(|| w.answer(r))
     }
+    fn lead(&self, url: &str) -> Option<String> {
+        let mut w = self.0.borrow_mut();
+        if !w.leads { return None }
+        assert!(url.starts_with("https://server.test/auth/v1/authorize?provider=github&redirect_to=com.drsullivan13.lgtm%3A%2F%2Flogin&"), "{url}");
+        w.hash = url.split("code_challenge=").nth(1).unwrap().split('&').next().unwrap().to_owned();
+        Some("https://github.com/login/oauth/authorize".into())
+    }
     fn page(&self, url: &str, scheme: &str) -> Sheet<String> {
         let mut w = self.0.borrow_mut();
-        assert!(url.starts_with("https://server.test/auth/v1/authorize?provider=github&redirect_to=com.drsullivan13.lgtm%3A%2F%2Flogin&"), "{url}");
+        if url.starts_with("https://accounts.google.com/") {
+            assert!(url.contains("client_id=7-lgtm.apps.googleusercontent.com&redirect_uri=com.googleusercontent.apps.7-lgtm%3A%2Foauth2redirect&response_type=code&"), "{url}");
+            assert_eq!(scheme, "com.googleusercontent.apps.7-lgtm");
+            if w.cancel { return Sheet::Done(format!("{scheme}:/oauth2redirect?error=access_denied")) }
+            w.hash = url.split("code_challenge=").nth(1).unwrap().split('&').next().unwrap().to_owned();
+            return Sheet::Done(format!("{scheme}:/oauth2redirect?code=g%2F1&scope=email"));
+        }
+        if w.leads {
+            assert_eq!((url, scheme), ("https://github.com/login/oauth/authorize", "com.drsullivan13.lgtm"));
+            return if w.cancel { Sheet::Cancelled } else { Sheet::Done(format!("{scheme}://login?code=c%2F1")) };
+        }
+        assert!(url.starts_with("https://server.test/auth/v1/authorize?provider=github&"), "{url}");
         assert_eq!(scheme, "com.drsullivan13.lgtm");
         if w.cancel { return Sheet::Cancelled }
         w.hash = url.split("code_challenge=").nth(1).unwrap().split('&').next().unwrap().to_owned();
@@ -400,6 +432,31 @@ fn a_wrong_clock_doesnt_block_saving() {
 }
 
 #[test]
+fn google_goes_straight_to_google() {
+    DAY.set(FIRST);
+    let world = World::new();
+    world.borrow_mut().google = true;
+    let mut a = Rig::new(&world, Prefs::memory());
+    a.clerk.google = "7-lgtm.apps.googleusercontent.com".into();
+    world.borrow_mut().cancel = true;
+    a.log_in("door-google");
+    assert_eq!((a.user(), a.p.rt.state.account.news), (None, None), "they changed their mind");
+    world.borrow_mut().cancel = false;
+    a.tap("door-google");
+    assert_eq!(a.user(), Some("ada"));
+}
+
+#[test]
+fn github_works_without_knowing_its_page_first() {
+    DAY.set(FIRST);
+    let world = World::new();
+    world.borrow_mut().leads = false;
+    let mut a = Rig::new(&world, Prefs::memory());
+    a.log_in("door-github");
+    assert_eq!(a.user(), Some("ada"));
+}
+
+#[test]
 fn account_screens_fit() {
     DAY.set(FIRST);
     for (width, height, scale) in [(402.0, 874.0, 1.0), (402.0, 874.0, 1.6), (320.0, 568.0, 1.0)] {
@@ -460,6 +517,7 @@ impl crate::account::Phone for Curl {
         let (body, status) = out.rsplit_once('\n')?;
         Some((status.parse().ok().filter(|s| *s > 0)?, body.to_owned()))
     }
+    fn lead(&self, url: &str) -> Option<String> { Some(curl(&["-o", "/dev/null", "-w", "%{redirect_url}", url])) }
     fn page(&self, url: &str, scheme: &str) -> Sheet<String> {
         let mut at = url.to_owned();
         for _ in 0..5 {

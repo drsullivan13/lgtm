@@ -2,14 +2,16 @@
 // Talks to Supabase directly. The database rules in supabase/migrations decide who can see what.
 
 // The key is meant to be public. While HOST is empty, the app doesn't mention accounts.
-const LIVE = { HOST: 'https://hzrzhzaocuymclrrkvrh.supabase.co', KEY: 'sb_publishable_MZb3AtBuTLD-R3VIHOLQBQ_vS3pfko6' };
-const { HOST, KEY } = globalThis.LGTM_ACCOUNTS ?? LIVE;
+const LIVE = { HOST: 'https://hzrzhzaocuymclrrkvrh.supabase.co', KEY: 'sb_publishable_MZb3AtBuTLD-R3VIHOLQBQ_vS3pfko6',
+  GOOGLE: '636306354546-e6bmlihlpajl97mdc6ansnct804hq2em.apps.googleusercontent.com' }; // LGTM's web client at Google.
+const { HOST, KEY, GOOGLE } = globalThis.LGTM_ACCOUNTS ?? LIVE;
 const SESSION = 'lgtm.account', TRIP = 'lgtm.login';
 export const ready = HOST !== '';
 export const PROVIDERS = [['google', 'Google'], ['github', 'GitHub'], ['apple', 'Apple']];
 
 const get = key => { try { return JSON.parse(localStorage.getItem(key)); } catch { return null; } };
 const put = (key, value) => { if (value === null) localStorage.removeItem(key); else localStorage.setItem(key, JSON.stringify(value)); };
+const hex = bytes => Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
 const web64 = bytes => btoa(String.fromCharCode(...bytes)).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
 
 /** Who is logged in: { id, name, from }, or null. */
@@ -30,24 +32,29 @@ export async function logins() {
   return PROVIDERS.filter(([id]) => external[id]);
 }
 
-/** Leaves for Google, GitHub or Apple. They send people back here with a code that only this browser can use. */
+/** Leaves for Google, GitHub or Apple. They send people back here with something that only this browser can use.
+    Google comes straight back here instead of through the server, because its screen names the place it goes back to. */
 export async function leave(provider) {
   const secret = web64(crypto.getRandomValues(new Uint8Array(32)));
-  const hash = web64(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(secret))));
+  const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(secret))), here = location.origin + location.pathname;
   put(TRIP, secret);
-  location.assign(`${HOST}/auth/v1/authorize?${new URLSearchParams({ provider, redirect_to: location.origin + location.pathname, code_challenge: hash, code_challenge_method: 's256' })}`);
+  location.assign(provider === 'google' && GOOGLE
+    ? `https://accounts.google.com/o/oauth2/v2/auth?${new URLSearchParams({ client_id: GOOGLE, redirect_uri: here, response_type: 'id_token', scope: 'openid email profile', nonce: hex(hash), prompt: 'select_account' })}`
+    : `${HOST}/auth/v1/authorize?${new URLSearchParams({ provider, redirect_to: here, code_challenge: web64(hash), code_challenge_method: 's256' })}`);
 }
 
 /** Finishes a login if people are just back from one: 'in', 'failed', 'cancelled', or null if they aren't. */
 export async function arrive() {
   if (!ready) return null;
-  const q = new URLSearchParams(location.search), code = q.get('code'), error = q.get('error');
-  if (!code && !error) return null;
+  const q = new URLSearchParams(location.search), h = new URLSearchParams(location.hash.slice(1));
+  const code = q.get('code'), google = h.get('id_token'), error = q.get('error') ?? h.get('error');
+  if (!code && !google && !error) return null;
   history.replaceState(null, '', location.pathname);
   const secret = get(TRIP); put(TRIP, null);
   if (error) return error === 'access_denied' ? 'cancelled' : 'failed';
   if (!secret) return 'failed';
-  try { store(await call('/auth/v1/token?grant_type=pkce', { method: 'POST', body: JSON.stringify({ auth_code: code, code_verifier: secret }) })); return 'in'; }
+  const [kind, proof] = google ? ['id_token', { provider: 'google', id_token: google, nonce: secret }] : ['pkce', { auth_code: code, code_verifier: secret }];
+  try { store(await call(`/auth/v1/token?grant_type=${kind}`, { method: 'POST', body: JSON.stringify(proof) })); return 'in'; }
   catch { return 'failed'; }
 }
 

@@ -15,6 +15,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 /// `app/account.js` has the same two.
 const HOST: &str = "https://hzrzhzaocuymclrrkvrh.supabase.co";
 const KEY: &str = "sb_publishable_MZb3AtBuTLD-R3VIHOLQBQ_vS3pfko6";
+/// LGTM's iPhone client at Google. Without it, Google's login goes through the server, whose address Google's screen then names.
+const GOOGLE: &str = "";
 /// Where the login page sends people back to. It has to be on the server's list, in `supabase/config.jsonc`.
 const BACK: &str = "com.drsullivan13.lgtm://login";
 /// The login's place in the Keychain.
@@ -142,6 +144,8 @@ pub struct Apple { pub token: String, pub code: String }
 pub trait Phone {
     /// The status and the text that came back, or nothing without an answer.
     fn call(&self, request: &Request) -> Option<(u16, String)>;
+    /// Where this address leads, without going there.
+    fn lead(&self, url: &str) -> Option<String>;
     /// Opens a login page in the system's login sheet. Gives the address it was sent back to.
     fn page(&self, url: &str, scheme: &str) -> Sheet<String>;
     /// Opens Sign in with Apple. Apple puts `nonce` in the token.
@@ -289,12 +293,14 @@ pub struct Clerk<P> {
     pub phone: P,
     pub safe: Credentials,
     pub host: String,
+    /// See `GOOGLE`.
+    pub google: String,
     pub key: String,
     session: Option<Session>,
 }
 
 impl<P: Phone> Clerk<P> {
-    pub fn new(phone: P, safe: Credentials, host: String, key: String) -> Clerk<P> { Clerk { phone, safe, host, key, session: None } }
+    pub fn new(phone: P, safe: Credentials, host: String, key: String) -> Clerk<P> { Clerk { phone, safe, host, key, google: GOOGLE.to_owned(), session: None } }
 
     pub fn work(&mut self, job: Job, tell: Tell) {
         match job {
@@ -376,8 +382,25 @@ impl<P: Phone> Clerk<P> {
         let (path, body) = if with == Provider::Apple {
             let apple = match self.phone.apple(&rune_sha::hex_lower(&hash)) { Sheet::Done(a) => a, Sheet::Cancelled => return Sheet::Cancelled, Sheet::Failed => return Sheet::Failed };
             ("id_token", object([("provider", Value::from("apple")), ("id_token", Value::from(apple.token)), ("nonce", Value::from(secret))]))
+        } else if with == Provider::Google && let Some(name) = self.google.strip_suffix(".apps.googleusercontent.com") {
+            let scheme = format!("com.googleusercontent.apps.{name}");
+            let there = format!("{scheme}:/oauth2redirect");
+            let page = format!("https://accounts.google.com/o/oauth2/v2/auth?client_id={}&redirect_uri={}&response_type=code&scope=openid%20email%20profile&code_challenge={}&code_challenge_method=S256&nonce={}&prompt=select_account",
+                self.google, crate::ui::encoded(&there), web64(&hash), rune_sha::hex_lower(&hash));
+            let back = match self.phone.page(&page, &scheme) { Sheet::Done(b) => b, Sheet::Cancelled => return Sheet::Cancelled, Sheet::Failed => return Sheet::Failed };
+            if part(&back, "error").as_deref() == Some("access_denied") { return Sheet::Cancelled }
+            let Some(code) = part(&back, "code") else { return Sheet::Failed };
+            let form = format!("grant_type=authorization_code&client_id={}&redirect_uri={}&code={}&code_verifier={secret}", self.google, crate::ui::encoded(&there), crate::ui::encoded(&code));
+            let headers = vec![("content-type", "application/x-www-form-urlencoded".to_owned())];
+            let Some((200, text)) = self.phone.call(&Request { method: "POST", url: "https://oauth2.googleapis.com/token", headers, body: Some(form) }) else { return Sheet::Failed };
+            let Ok(got) = parse_owned(&text) else { return Sheet::Failed };
+            let (Some(token), Some(access)) = (got.get("id_token").and_then(Value::as_str), got.get("access_token").and_then(Value::as_str)) else { return Sheet::Failed };
+            // The server checks that both belong together.
+            ("id_token", object([("provider", Value::from("google")), ("id_token", Value::from(token)), ("access_token", Value::from(access)), ("nonce", Value::from(secret))]))
         } else {
             let page = format!("{}/auth/v1/authorize?provider={}&redirect_to={}&code_challenge={}&code_challenge_method=s256", self.host, with.id(), crate::ui::encoded(BACK), web64(&hash));
+            // The phone asks people whether LGTM may use the first site it opens. This names GitHub, not the server.
+            let page = self.phone.lead(&page).filter(|to| to.starts_with("https://")).unwrap_or(page);
             let back = match self.phone.page(&page, BACK.split(':').next().unwrap_or_default()) { Sheet::Done(b) => b, Sheet::Cancelled => return Sheet::Cancelled, Sheet::Failed => return Sheet::Failed };
             if part(&back, "error").as_deref() == Some("access_denied") { return Sheet::Cancelled }
             let Some(code) = part(&back, "code") else { return Sheet::Failed };
