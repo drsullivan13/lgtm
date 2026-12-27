@@ -58,24 +58,36 @@ fn json(bells: &[Bell]) -> String {
     }).collect()).to_string()
 }
 
-type Done = Box<dyn FnOnce(bool) + Send>;
+/// What the phone says about reminders. `remind.m` has the same list.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Says {
+    Refused,
+    Allowed,
+    /// It's asking them right now.
+    Waiting,
+    /// It hasn't asked, though they turned the reminder on. Perhaps the save came from another phone, or the app was
+    /// closed while the phone was asking.
+    Unasked,
+}
+
+type Done = Box<dyn FnOnce(Says) + Send>;
 
 unsafe extern "C" {
     fn lgtm_remind(json: *const c_char, ask: c_int, context: *mut c_void, done: extern "C" fn(*mut c_void, c_int));
     fn lgtm_settings();
 }
 
-/// Replaces the planned reminders. `done` hears whether the phone allows them, once, on another thread.
-pub fn plan(bells: &[Bell], ask: bool, done: impl FnOnce(bool) + Send + 'static) {
+/// Replaces the planned reminders. `done` hears what the phone says, once, on another thread.
+pub fn plan(bells: &[Bell], ask: bool, done: impl FnOnce(Says) + Send + 'static) {
     let json = CString::new(json(bells)).expect("JSON has no zero bytes");
     let done: Box<Done> = Box::new(Box::new(done));
     // SAFETY: `remind.m` copies the text before it returns, and gives the box back to `answered` exactly once.
     unsafe { lgtm_remind(json.as_ptr(), ask.into(), Box::into_raw(done).cast(), answered) }
 }
-extern "C" fn answered(context: *mut c_void, allowed: c_int) {
+extern "C" fn answered(context: *mut c_void, says: c_int) {
     // SAFETY: this is the box from `plan`.
     let done = unsafe { Box::from_raw(context.cast::<Done>()) };
-    done(allowed != 0);
+    done(match says { 1 => Says::Allowed, 2 => Says::Waiting, 3 => Says::Unasked, _ => Says::Refused });
 }
 
 /// Opens this app's page in the phone's Settings.

@@ -59,7 +59,7 @@ fn app() -> App<Game> {
     let handle = app.handle();
     let ring = move |bells: &[remind::Bell], ask| {
         let handle = handle.clone();
-        remind::plan(bells, ask, move |allowed| handle.update(move |s, _| s.rang(allowed)));
+        remind::plan(bells, ask, move |says| handle.update(move |s, _| s.rang(says)));
     };
     let new = move || Game::new(Prefs::open(STORE), today, Box::new(fetch)).with_reminders(Box::new(ring));
     #[cfg(feature = "timing")]

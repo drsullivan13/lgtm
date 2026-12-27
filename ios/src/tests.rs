@@ -4,6 +4,7 @@ use crate::dates::{FIRST, iso};
 use crate::game::{Asked, Game, Got, Just, Recall, Screen, commas, verdict};
 use crate::lessons;
 use crate::puzzle::{self, Bad, Kind, Puzzle};
+use crate::remind::Says;
 use crate::shelf::Answer;
 use rune::prefs::Prefs;
 use rune::{Env, Runtime};
@@ -1176,12 +1177,12 @@ fn the_reminder_is_offered_once_and_skips_days_that_were_played() {
     assert_eq!(bells[12].body, "LGTM #14 is waiting for you.");
 
     // The phone said no.
-    p.s().rang(false);
+    p.s().rang(Says::Refused);
     p.settle();
     p.sees("No reminder yet");
     p.tap("change");
     p.sees("Notifications are off for LGTM on this phone");
-    p.s().rang(true);
+    p.s().rang(Says::Allowed);
     p.settle();
     p.sees("8:00 AM");
     p.tap("sooner");
@@ -1207,6 +1208,24 @@ fn the_reminder_is_offered_once_and_skips_days_that_were_played() {
     p.sees("Turn it on");
     drop(p);
     assert_eq!(Phone::new(Prefs::at(&path)).rt.state.reminder, Choice::Off);
+}
+
+#[test]
+fn a_reminder_waits_for_the_phone_to_ask() {
+    use crate::remind::Choice;
+    let mut p = Phone::new(Prefs::memory());
+    p.s().settings();
+    p.s().remind(true);
+    p.s().rang(Says::Waiting);
+    p.settle();
+    p.sees("Every day at");
+    assert!(!p.words().contains("Notifications are off"), "they haven't answered yet");
+    p.s().rang(Says::Unasked);
+    p.settle();
+    p.sees("Turn it on");
+    p.s().remind(false);
+    p.s().rang(Says::Unasked);
+    assert_eq!(p.rt.state.reminder, Choice::Off, "no thanks still stands");
 }
 
 #[test]
@@ -1260,7 +1279,7 @@ fn settings_privacy_and_credits() {
         fits(&mut p, width, "settings");
         p.s().remind(true);
         fits(&mut p, width, "settings, reminder on");
-        p.s().rang(false);
+        p.s().rang(Says::Refused);
         fits(&mut p, width, "settings, refused");
         p.sees("Privacy policy");
         p.sees("Support");

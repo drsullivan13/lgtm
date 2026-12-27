@@ -5,7 +5,7 @@ use crate::engine;
 use crate::lessons;
 use crate::motion::Motion;
 use crate::net::SITE;
-use crate::remind::{self, Bell, Choice as Remind};
+use crate::remind::{self, Bell, Choice as Remind, Says};
 use crate::puzzle::{Bad, Reply, Card, Hands, Kind, Puzzle, Symptom};
 use crate::shelf::{Answer, Shelf};
 use rune::Tx;
@@ -741,7 +741,18 @@ impl Game {
         (self.ring)(&bells, ask);
     }
     /// The phone has said whether it allows reminders.
-    pub fn rang(&mut self, allowed: bool) { self.refused = !allowed }
+    pub fn rang(&mut self, says: Says) {
+        match says {
+            Says::Refused => self.refused = true,
+            Says::Allowed => self.refused = false,
+            Says::Waiting => {}
+            // Nothing will ring, so offer it again.
+            Says::Unasked => if matches!(self.reminder, Remind::At(_)) {
+                self.reminder = Remind::Unasked;
+                let _ = self.prefs.set(REMIND, &self.reminder.write());
+            },
+        }
+    }
     fn choose(&mut self, to: Remind, ask: bool) {
         self.reminder = to;
         // If it can't be saved, it's right until the app closes.
