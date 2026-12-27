@@ -53,8 +53,10 @@ create policy "read your recalls" on public.recalls for select to authenticated 
 create policy "add your recalls" on public.recalls for insert to authenticated with check (user_id = (select auth.uid()));
 create policy "change your recalls" on public.recalls for update to authenticated using (user_id = (select auth.uid())) with check (user_id = (select auth.uid()));
 
--- Deletes the account and, through the references above, everything in it.
-create function public.delete_account() returns void language sql security definer set search_path = '' as
-$$ delete from auth.users where id = (select auth.uid()) $$;
+-- Deletes the account and, through the references above, everything in it. The login records go too.
+create function public.delete_account() returns void language sql security definer set search_path = '' as $$
+  delete from auth.audit_log_entries where payload->>'actor_id' = (select auth.uid())::text;
+  delete from auth.users where id = (select auth.uid());
+$$;
 revoke execute on function public.delete_account() from public, anon;
 grant execute on function public.delete_account() to authenticated;
