@@ -1,5 +1,6 @@
 """Group things by a key"""
 P = dict(kind='case', topic='Hashing', title='Same photo, new name', hook='beach.jpg, beach(1).jpg, beach_final.jpg. Storage full.',
+  takeaway=dict(say='Decide what “the same” means before you compare.', why='Is it the name, the date or the pixels? The key is your definition of equal, and everything after it depends on that choice. Get it wrong, and fast code will quietly delete the wrong photo.', where='Merging customer records, syncing files, counting visitors, and payments sent twice.'),
   idea=['To find photos that are the same, don’t compare them with each other. Work out a key for each one: a short text made from its pixels. The same picture always gives the same key.',
         'Then a table with one drawer for each key does the rest. Put every photo in the drawer with its key. You never ask “is this the same as that?”. The same ones just end up in the same drawer.'],
   cue='you compare everything with everything to find what belongs together',

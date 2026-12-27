@@ -1,5 +1,6 @@
 """How long until something beats it"""
 P = dict(kind='case', topic='Stacks and queues', title='Beaten by Tuesday', hook='Every personal best ends one day. Finding it takes ages.',
+  takeaway=dict(say='Let the answer come to you.', why='Every day looked ahead for its own answer, over and over. Turned around, each day waits, and the one that settles it does the work once. Asking “is it there yet?” is often slower than being told.', where='Notifications, webhooks, events in a user interface, and jobs that wait for other jobs.'),
   idea=['For each run, you want to know how many days it took to beat it. Don’t send each day looking ahead. Let them wait. When a better day comes along, it answers everyone it beats.',
         'The ones who are waiting always go from best to worst: if a better one had come after them, they’d have been answered. So a new day only looks at the newest one who waits. Beaten? Take it off, and look at the next.'],
   cue='each item waits for the next one that’s bigger',

@@ -1,5 +1,6 @@
 """Search a file without loading it"""
 P = dict(kind='case', topic='Binary search', title='What happened at 3:14?', hook='The answer is in the log. The log is not in the mood.', system=True,
+  takeaway=dict(say='Bring the question to the data, not the data to the question.', why='The tool moved gigabytes to look at a few lines. Moving data is often the most expensive thing a program does. Send a small question to where the data lives, and bring back only the answer.', where='Database queries, reading parts of files in the cloud, and jobs that run near the data.'),
   idea=['You don’t need a list in memory to halve it. You only need two things: how many lines there are, and a way to read one of them. A file on a disk can do that.',
         'To get the last line up to a time, look for the first one after it, then step back by one. It’s the same search with a different question.'],
   cue='the data is sorted, but it’s too big to load',

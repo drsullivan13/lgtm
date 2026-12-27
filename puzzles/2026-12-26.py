@@ -1,5 +1,6 @@
 """Longest stretch without a repeat"""
 P = dict(kind='case', topic='Sliding window', title='The endless mix', hook='The music app hangs on big playlists. Find out why.',
+  takeaway=dict(say='Don’t throw away work you’ve already done.', why='Starting over at each song repeats almost everything you just did. A window keeps what’s still true and changes only the two ends. Before you make code faster, look for the work it does twice.', where='Autocomplete, streaming, builds that only redo what changed, and pages that redraw one part.'),
   idea=['Some questions are about a stretch of a list: the longest, the shortest, the best. The slow way is to try every starting point and walk forward again each time.',
         'A sliding window never starts over. The end moves forward to take in the next item. When something breaks the rule, the start moves forward until the rule holds again. Neither one ever goes back.'],
   cue='you need the longest stretch that keeps a rule',

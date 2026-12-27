@@ -1,5 +1,6 @@
 """Best stretch of k days"""
 P = dict(kind='case', topic='Sliding window', title='The best month', hook='The step counter crawls when you look at a whole year.',
+  takeaway=dict(say='Update the answer. Don’t work it out again.', why='When the input changes a little, the answer usually does too. Add what came in and take away what left. The cost then follows the size of the change, not the size of the data.', where='Moving averages, stock counts, shopping cart totals and search indexes.'),
   idea=['Think of a train window. As the train rolls on, one tree leaves on the left and one appears on the right. Everything in the middle is the same view, moved over.',
         'A window with a fixed length works like that. To get the new total, you don’t add everything up again. You fix the two ends.'],
   cue='you need a total or an average for every stretch of the same length',

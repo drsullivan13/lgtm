@@ -1,6 +1,7 @@
 """Matching brackets"""
 P = dict(
   topic='Stacks', title='Matching brackets', hook='How your editor knows you forgot one.',
+  takeaway=dict(say='What opens last has to close first.', why='Code is full of pairs: open and close, lock and unlock, start and stop. They have to nest cleanly, even when something fails halfway. Let the structure of the code guarantee it, and not your memory.', where='Files, locks, database transactions, HTML, and tests that clean up after themselves.'),
   idea=['Brackets close in the opposite order they open, so keep a pile. Opening one puts the closer you expect on top. Closing one takes the top off and compares.',
         'Three things can go wrong: the wrong closer, a closer with nothing open, and something still open at the end. A good answer handles all three.'],
   cue='the last thing opened has to be the first thing closed',

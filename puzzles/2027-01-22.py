@@ -1,5 +1,6 @@
 """What belongs in a cache key"""
 P = dict(kind='case', topic='Hashing', title='The cache that never hits', hook='We added a cache. The bill didn’t notice.', system=True,
+  takeaway=dict(say='Measure if it helps, not if it’s there.', why='The cache existed, ran without errors and did nothing. “We added it” isn’t a result. Pick the number that should change before you build, and look at it after you ship.', where='Hit rates, database indexes nobody uses, alerts nobody reads, and new features.'),
   idea=['A cache only helps if the same question comes back with the same key. If the key holds something that’s always new, like a time or an ID, every question looks new too, and you pay each time.',
         'So the key should hold everything that changes the answer, and nothing else. One thing too many, and it never hits. One too few is worse: somebody gets the answer to a different question.'],
   cue='you save answers and want to use them again',

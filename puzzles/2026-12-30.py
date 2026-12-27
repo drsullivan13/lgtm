@@ -1,5 +1,6 @@
 """Longest streak with one miss forgiven"""
 P = dict(kind='case', topic='Sliding window', title='One free pass', hook='Everyone deserves a day off. The server doesn’t agree.',
+  takeaway=dict(say='Turn a fuzzy rule into a number you can track.', why='“Mostly fine” is hard to code. “At most one miss” is a counter and a limit. Once a rule is a number, code can check it at every step, and people can argue about the limit and not the code.', where='Error budgets, retry limits, free trials, spam filters and uptime goals.'),
   idea=['A window can put up with a little trouble, as long as you count it. Take in the next day. If the count goes over the limit, move the start until it’s back.',
         'That count is all you have to remember. You don’t need a copy of the days in the window, and you surely don’t need every window you’ve seen.'],
   cue='the best stretch may break the rule, but only a set number of times',

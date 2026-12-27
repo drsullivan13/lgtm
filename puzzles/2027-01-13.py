@@ -1,5 +1,6 @@
 """The k closest values in a sorted list"""
 P = dict(kind='case', topic='Binary search', title='Songs for your pace', hook='You run at 162 steps a minute. The app plays a ballad.',
+  takeaway=dict(say='Change what you search for.', why='Looking for five songs is messy. Looking for one starting point is a yes or no question. When a problem feels tangled, try to describe the answer with fewer unknowns before you write any code.', where='Pages of results, map tiles, time slots for bookings, and choosing where to split a file.'),
   idea=['You want the five songs closest to your pace. The songs are sorted by beat, so the five are always next to each other. The only question is where that stretch starts.',
         'So don’t search for a song. Search for the start. Compare the first song in the stretch with the one right after it. If the one after is closer to your pace, the stretch starts too early. That’s a yes or no, so you can halve.'],
   cue='you want the few closest to a value, and the list is sorted',

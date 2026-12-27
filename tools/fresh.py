@@ -23,6 +23,7 @@ def lines(p):
     """Every line a player would recognize if it came back."""
     s = p["steer"]
     out = [p["title"], p["hook"], p["cue"], *p["idea"], s["tip"], s["why"], p["cost"]["q"], p["cost"]["why"], *(f["t"] for f in p["viz"])]
+    if "takeaway" in p: out += p["takeaway"].values()
     if "fix" in p: out += [p["fix"]["say"], p["fix"]["why"], *(o for x in s["parts"] for o in x["o"])]
     if "hands" in p: out += [p["hands"]["q"], p["hands"]["why"], p["symptom"]["say"], p["recall"]["q"], p["recall"]["why"]]
     return out

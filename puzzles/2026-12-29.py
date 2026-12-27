@@ -1,5 +1,6 @@
 """Shortest stretch that reaches a total"""
 P = dict(kind='case', topic='Sliding window', title='Fill the truck', hook='Dispatch waits, and so do the drivers.',
+  takeaway=dict(say='Count the total work, not the loops.', why='One step can be expensive if it can’t happen often. When each item comes in once and goes out once, the whole run is cheap, even if a single step isn’t. That’s called amortized cost.', where='Lists that grow by themselves, garbage collection, and batches that are written now and then.'),
   idea=['Yesterday the window had a fixed length. Today it breathes. It grows until it has enough, then shrinks from the left for as long as it still has enough.',
         'It looks like a loop inside a loop, but count the steps differently: each item comes in once and goes out once. That’s two steps per item, at most.'],
   cue='you need the shortest stretch that reaches a goal, and nothing in the list is negative',

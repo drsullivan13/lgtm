@@ -1,5 +1,6 @@
 """Count events shortly before other events, in two sorted lists"""
 P = dict(kind='case', topic='Two pointers', title='Who rang the doorbell?', hook='It was the cat. But it took nine minutes to find out.',
+  takeaway=dict(say='When there are two inputs, both of them can grow.', why='With 50 rings, the old code felt fine. But the cost was rings times motions, and in real life both go up together. Name each input that can grow, and ask what happens when all of them do.', where='Users and posts, orders and products, servers and services, or tests and browsers.'),
   idea=['Two lists, both in order of time. For each ring you want the motion just before it. Don’t start at the top each time: the next ring is later, so everything you skipped is still too old.',
         'Two fingers on the motion list are enough. One marks the first that’s recent enough, the other marks the end. Both only move forward, however many rings there are.'],
   cue='two sorted lists need to be matched up',

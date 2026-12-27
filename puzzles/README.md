@@ -66,6 +66,10 @@ page and read it before you link it. Prefer the people who built or teach the th
   message never hints at whether there's a bug. Vary whether there's a bug,
   so nobody can guess from a pattern. The reason names an input that breaks it.
 - **The choices give nothing away.** About the same length and the same tone, and the right one isn't always the longest.
+- **`takeaway` is what people keep.** It's the first thing under the score, and the History page lists it. `say` is one
+  principle of software or system design in a sentence that's true far beyond this puzzle, not the name of the trick.
+  `why` says why it holds, starting from what just happened in the puzzle. `where` names real places it comes up at work.
+  One idea only. Sunday puzzles need it too, and a `more` link if there's a great page.
 - **`recall` comes back later.** Two days after a puzzle, then 7, 21 and 60 days after each right answer, people get this one
   question again. It has to make sense to someone who has forgotten the story, and ask for the idea, not a detail. Three
   choices, the right one first.

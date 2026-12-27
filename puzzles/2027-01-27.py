@@ -1,5 +1,6 @@
 """A queue without repeats: queue plus set"""
 P = dict(kind='case', topic='Stacks and queues', title='Print it again', hook='One lunch menu. One nervous cook. Forty thousand jobs.', system=True,
+  takeaway=dict(say='Do less before you do it faster.', why='36,000 jobs were 900 real ones. More machines would have repeated the same work sooner. Before you scale, count how much of the load is needed at all. The cheapest job is the one you never run.', where='Search boxes that wait until you stop typing, repeated requests, and builds nobody uses.'),
   idea=['Jobs wait in a line, and the oldest is served first. That’s a queue. But if someone taps “Save” ten times, the same page gets in line ten times, and nine of those jobs are for nothing.',
         'So before you let a job in, ask if it’s already waiting. A queue can’t answer that without reading the whole line. Keep a set next to it: the queue knows the order, and the set knows who’s in it.'],
   cue='the same job comes in more often than it needs to be done',

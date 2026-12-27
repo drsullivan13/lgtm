@@ -59,10 +59,10 @@ def caught(mod, code):
         finally: signal.setitimer(signal.ITIMER_REAL, 0)
     return found, total
 
-BUILD = {"topic", "title", "hook", "idea", "cue", "viz", "task", "code", "tiles", "no", "cost", "race", "steer"}
-REVIEW = {"kind", "topic", "title", "hook", "idea", "cue", "viz", "pr", "cost", "race", "steer", "fix"}
+BUILD = {"topic", "title", "hook", "takeaway", "idea", "cue", "viz", "task", "code", "tiles", "no", "cost", "race", "steer"}
+REVIEW = {"kind", "topic", "title", "hook", "takeaway", "idea", "cue", "viz", "pr", "cost", "race", "steer", "fix"}
 PATTERNS = json.loads((ROOT / "puzzles/patterns.json").read_text())
-CASE = {"kind", "topic", "title", "hook", "idea", "cue", "viz", "symptom", "cost", "hands", "race", "steer", "fix", "recall"}
+CASE = {"kind", "topic", "title", "hook", "takeaway", "idea", "cue", "viz", "symptom", "cost", "hands", "race", "steer", "fix", "recall"}
 PARTS = {"review": ("wrong", "change", "proof"), "case": ("idea", "budget", "proof")}
 
 def shape(p):
@@ -81,11 +81,15 @@ def shape(p):
         need(len(f["c"]) == len(f["m"]) <= 8, f"picture marks: {f['t']}")
         need(set(f["m"]) <= set(".adg"), "picture marks are . a d g")
         short(f["t"], 110, "picture text")
+    t = p["takeaway"]
+    need(set(t) == {"say", "why", "where"}, "the takeaway needs say, why and where")
+    if bad: return bad
+    short(t["say"], 80, "takeaway"); short(t["why"], 230, "takeaway reason"); short(t["where"], 150, "takeaway places")
     c, s, r = p["cost"], p["steer"], p["race"]
     need(len(c["o"]) == len(set(c["o"])) == 4 and 0 <= c["a"] < 4, "four cost options")
     need(len(r["n"]) == 4 and r["n"] == sorted(r["n"]), "four race sizes")
     short(c["why"], 220, "cost reason"); short(s["why"], 240, "agent reason"); short(s["tip"], 90, "tip")
-    prose = [p["title"], p["hook"], p["cue"], *p["idea"], c["q"], c["why"], s["why"], s["tip"], *(f["t"] for f in p["viz"])]
+    prose = [*t.values(), p["title"], p["hook"], p["cue"], *p["idea"], c["q"], c["why"], s["why"], s["tip"], *(f["t"] for f in p["viz"])]
     if kind != "build":
         fix = p["fix"]
         short(fix["say"], 160, "agent's code message"); short(fix["why"], 260, "verdict reason")
