@@ -83,7 +83,7 @@ pub fn home(s: &Game, k: &Look) -> El {
                 Some(b) => format!("Best {b}"),
                 None => if x.system { "System design".into() } else { String::new() },
             };
-            let title = &x.puzzle.title;
+            let title = &x.title;
             press(row(), Act::Practice(j)).key(format!("lesson-{j}"))
                 .label(if side.is_empty() { title.clone() } else { format!("{title}, {side}") })
                 .min_h(50.0).py(8.0).gap(12.0).items_center().border_sides([1.0, 0.0, 0.0, 0.0], k.line)

@@ -313,7 +313,7 @@ impl Game {
     /// A past day with its puzzle, unless either is gone.
     pub fn past(&self, day: u32) -> Option<Play> {
         let m = self.entry(day)?.moves.clone()?;
-        let p = match m.id { Some(id) => &lessons::all().lessons.get(id)?.puzzle, None => self.shelf.get(day)? };
+        let p = match m.id { Some(id) => lessons::all().lessons.get(id)?.puzzle(), None => self.shelf.get(day)? };
         Play::new(m, p.clone(), false)
     }
 
@@ -402,10 +402,10 @@ impl Game {
     pub fn habits(&self) -> Vec<String> {
         let all = &lessons::all().lessons;
         let played = self.log.iter().rev().filter_map(|e| match e.moves.as_ref()?.id {
-            Some(id) => all.get(id).map(|l| &l.puzzle),
+            Some(id) => all.get(id).map(|l| l.puzzle()),
             None => self.shelf.get(e.day),
         });
-        let learned = all.iter().enumerate().filter(|(i, _)| self.best(*i).is_some()).map(|(_, l)| &l.puzzle);
+        let learned = all.iter().enumerate().filter(|(i, _)| self.best(*i).is_some()).map(|(_, l)| l.puzzle());
         let mut tips: Vec<String> = vec![];
         for p in played.chain(learned) { if !tips.contains(&p.tip) { tips.push(p.tip.clone()) } }
         tips.truncate(6);
@@ -498,7 +498,7 @@ impl Game {
     pub fn practice(&mut self, id: usize) {
         let Some(lesson) = lessons::all().lessons.get(id) else { return };
         if !self.cur.as_ref().is_some_and(|c| c.practice && !c.done && c.m.id == Some(id)) {
-            let p = lesson.puzzle.clone();
+            let p = lesson.puzzle().clone();
             self.cur = Play::new(Self::deal(self.today(), Some(id), &p), p, true);
         }
         self.frame = 0;

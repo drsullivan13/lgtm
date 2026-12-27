@@ -1,6 +1,7 @@
 #!/bin/sh
 # Builds the optimized app and bundles it, unsigned for a device, in target/release-app/<sim|device>/LGTM.app.
 #   ios/bundle.sh <sim|device> [bundle id] [build number]
+# FEATURES=timing makes a build for time-launch.py.
 # Needs what run-sim.sh needs, and the aarch64-apple-ios Rust target for a device.
 set -eu
 cd "$(dirname "$0")"
@@ -18,7 +19,7 @@ case "$KIND" in
   *) echo "usage: $0 <sim|device> [bundle id] [build number]" >&2; exit 2 ;;
 esac
 
-cargo build --release --bin lgtm --target "$TARGET"
+cargo build --release --bin lgtm --target "$TARGET" ${FEATURES:+--features "$FEATURES"}
 
 OUT="$PWD/target/release-app/$KIND"
 ICONS="$PWD/target/release-app/Icons.xcassets"
@@ -27,6 +28,11 @@ cp ../app/icons/icon-1024.png "$ICONS/AppIcon.appiconset/icon-1024.png"
 echo '{"info":{"author":"xcode","version":1}}' > "$ICONS/Contents.json"
 echo '{"images":[{"filename":"icon-1024.png","idiom":"universal","platform":"ios","size":"1024x1024"}],"info":{"author":"xcode","version":1}}' \
   > "$ICONS/AppIcon.appiconset/Contents.json"
+
+# The launch screen is the sun's yellow, as the top of the home screen is, so opening the app never flashes white.
+mkdir -p "$ICONS/Launch.colorset"
+echo '{"colors":[{"color":{"color-space":"srgb","components":{"alpha":"1.000","blue":"0x3F","green":"0xD2","red":"0xFF"}},"idiom":"universal"}],"info":{"author":"xcode","version":1}}' \
+  > "$ICONS/Launch.colorset/Contents.json"
 
 # App Store Connect checks which Xcode and SDK made the app. Xcode writes these keys, so a build without it must too.
 PLIST="$OUT/Info.plist"

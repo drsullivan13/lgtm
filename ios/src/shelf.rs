@@ -31,7 +31,7 @@ impl Shelf {
             let Some(text) = shelf.file(day).and_then(|f| std::fs::read_to_string(f).ok()) else { continue };
             let spare = text.strip_prefix("lesson ").and_then(|id| id.trim().parse::<usize>().ok());
             let found = match spare {
-                Some(id) => lessons::all().lessons.get(id).map(|l| l.puzzle.clone()),
+                Some(id) => lessons::all().lessons.get(id).map(|l| l.puzzle().clone()),
                 None => puzzle::read(&text).ok().map(Arc::new),
             };
             if let Some(p) = found { shelf.held.insert(day, p); }
@@ -52,7 +52,7 @@ impl Shelf {
     pub fn put_spare(&mut self, day: u32) {
         let all = &lessons::all().lessons;
         let id = dates::no(day).rem_euclid(all.len() as i64) as usize;
-        self.keep(day, all[id].puzzle.clone(), &format!("lesson {id}"));
+        self.keep(day, all[id].puzzle().clone(), &format!("lesson {id}"));
     }
 
     fn keep(&mut self, day: u32, puzzle: Arc<Puzzle>, text: &str) {

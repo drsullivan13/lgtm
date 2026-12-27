@@ -12,6 +12,8 @@ mod puzzle;
 mod shelf;
 #[cfg(test)]
 mod tests;
+#[cfg(feature = "timing")]
+mod timing;
 mod ui;
 
 use game::{APP_NAME, Game};
@@ -30,6 +32,11 @@ fn poll(s: &mut Game, now: f64, tx: &mut Tx) -> bool {
     ui::tick(s, now, tx) | s.minute(tx) | played
 }
 
+#[cfg(not(feature = "timing"))]
+use ui::view;
+#[cfg(feature = "timing")]
+fn view(s: &Game, cx: &mut rune::Cx<Game>) -> rune::El { timing::step(("view.begin", "view.end"), || ui::view(s, cx)) }
+
 fn app() -> App<Game> {
     let spec = AppSpec {
         fonts: &[
@@ -40,7 +47,7 @@ fn app() -> App<Game> {
         poll: Some(poll),
         #[cfg(debug_assertions)]
         scenes: demo::SCENES,
-        ..AppSpec::new(APP_NAME, (402.0, 874.0), || unreachable!("`init` below makes the game"), ui::view)
+        ..AppSpec::new(APP_NAME, (402.0, 874.0), || unreachable!("`init` below makes the game"), view)
     };
     let app = App::new(spec);
     let handle = app.handle();
@@ -48,7 +55,10 @@ fn app() -> App<Game> {
         let handle = handle.clone();
         net::puzzle(day, move |answer| handle.update(move |s, _| s.arrived(day, answer)));
     };
-    app.init(move || Game::new(Prefs::open(STORE), today, Box::new(fetch)))
+    let new = move || Game::new(Prefs::open(STORE), today, Box::new(fetch));
+    #[cfg(feature = "timing")]
+    let new = move || timing::step(("game.begin", "game.end"), new);
+    app.init(new)
         .system_chrome(SystemChrome::new().status_bar_style(StatusBarStyle::Dark).orientations(Orientations::PORTRAIT))
         .on_visibility(|s, shows, _| if shows { s.came_back() })
         .on_network_change(|s, network, _| if network.online { s.came_back() })
@@ -61,5 +71,10 @@ fn today() -> u32 {
 }
 
 pub fn start() {
-    app().run();
+    #[cfg(feature = "timing")]
+    rune::marks::mark("main");
+    let app = app();
+    #[cfg(feature = "timing")]
+    let app = app.on_ready(|_| timing::report());
+    app.run();
 }

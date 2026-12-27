@@ -13,7 +13,21 @@ pub struct Library {
 pub struct Lesson {
     pub unit: usize,
     pub system: bool,
-    pub puzzle: Arc<Puzzle>,
+    pub title: String,
+    id: u32,
+    topic: String,
+    json: Value,
+    puzzle: OnceLock<Arc<Puzzle>>,
+}
+
+impl Lesson {
+    /// The first use runs the lesson's race, which can take a tenth of a second, so the home screen uses only the title.
+    pub fn puzzle(&self) -> &Arc<Puzzle> {
+        self.puzzle.get_or_init(|| {
+            let work = |n| (engine::race(self.id, n, false), engine::race(self.id, n, true));
+            Arc::new(puzzle::lesson(&self.json, &self.topic, work).unwrap_or_else(|| panic!("lesson {} is incomplete", self.id)))
+        })
+    }
 }
 
 pub fn all() -> &'static Library {
@@ -24,9 +38,8 @@ pub fn all() -> &'static Library {
         let units: Vec<String> = list("units").iter().filter_map(|u| u.as_str().map(str::to_owned)).collect();
         let lessons = list("lessons").iter().enumerate().map(|(id, v)| {
             let unit = v.get("unit").and_then(Value::as_u64).expect("a lesson has a unit") as usize;
-            let work = |n| (engine::race(id as u32, n, false), engine::race(id as u32, n, true));
-            let puzzle = puzzle::lesson(v, &units[unit], work).unwrap_or_else(|| panic!("lesson {id} is incomplete"));
-            Lesson { unit, system: v.get("system").is_some(), puzzle: Arc::new(puzzle) }
+            let title = v.get("title").and_then(Value::as_str).expect("a lesson has a title").to_owned();
+            Lesson { unit, system: v.get("system").is_some(), title, id: id as u32, topic: units[unit].clone(), json: v.clone(), puzzle: OnceLock::new() }
         }).collect();
         Library { units, lessons }
     })

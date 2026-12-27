@@ -403,7 +403,7 @@ fn a_missing_day_is_the_same_lesson_for_everyone() {
     DAY.set(FIRST + 20);
     let mut p = Phone::bare(Prefs::at(&path));
     p.download(|_| Answer::Missing);
-    let lesson = &lessons::all().lessons[21 % 14].puzzle;
+    let lesson = lessons::all().lessons[21 % 14].puzzle();
     p.sees(&lesson.title);
     p.tap("go");
     p.finish();
@@ -623,7 +623,7 @@ fn every_screen_fits_with_big_enough_targets() {
         for (id, l) in lessons::all().lessons.iter().enumerate() {
             let mut p = Phone::sized(Prefs::memory(), (width, height));
             p.s().practice(id);
-            tour(&mut p, |p, at| fits(p, width, &format!("{}, {at}, {width}", l.puzzle.title)));
+            tour(&mut p, |p, at| fits(p, width, &format!("{}, {at}, {width}", l.title)));
         }
     }
 }

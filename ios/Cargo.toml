@@ -15,6 +15,10 @@ path = "src/main.rs"
 [dependencies]
 rune = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75", features = ["woff2"] }
 
+[features]
+# Records how long each step of the launch took. Never in a build that ships.
+timing = []
+
 # The disk on the build machine is tight, so debug builds leave out debug info.
 [profile.dev]
 debug = 0
