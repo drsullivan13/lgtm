@@ -1,4 +1,4 @@
-//! Home, history and the lesson.
+//! Home, the library, history and the lesson.
 
 use super::*;
 use crate::dates::{self, no};
@@ -17,7 +17,9 @@ pub fn home(s: &Game, k: &Look) -> El {
     let going = s.daily.as_ref().filter(|m| done.is_none() && m.day == day && m.started());
     let shown = done.map_or_else(|| going.map_or(0, |m| (m.stage + 1).min(4)), |e| lit(e.score.into()));
 
-    let mut talk = col().pt(20.0).pb(28.0);
+    // On short phones, the gaps and the sun make room for the words.
+    let gap = if k.vh < 700.0 { 0.5 } else { 1.0 };
+    let mut talk = col().pt(20.0 * gap);
     let mut go: Vec<El> = vec![];
     match (done, s.got, s.puzzle(day)) {
         (Some(e), ..) => {
@@ -36,7 +38,7 @@ pub fn home(s: &Game, k: &Look) -> El {
         (None, got, _) => {
             let (title, words) = match got {
                 Got::Update => ("Time to update", format!("Today’s puzzle needs a newer {APP_NAME}. Update it, then come back.")),
-                Got::Offline => ("No puzzle yet", "Today’s puzzle didn’t load. Check your connection and try again. The lessons below work offline.".into()),
+                Got::Offline => ("No puzzle yet", "Today’s puzzle didn’t load. Check your connection and try again. The library works offline.".into()),
                 Got::Loading | Got::Ready => ("One moment", "Getting today’s puzzle.".into()),
             };
             talk = talk.child(head(title)).child(line(words));
@@ -44,18 +46,29 @@ pub fn home(s: &Game, k: &Look) -> El {
         }
     }
     let pattern = s.puzzle(day).filter(|p| done.is_none() && s.got == Got::Ready && matches!(p.kind, Kind::Case(..)))
-        .map(|p| k.words(format!("This week’s pattern: {}", p.topic), 16.0, 400.0, 1.5).color(k.on_sun).mt(14.0));
-    if !go.is_empty() { talk = talk.child(col().gap(10.0).mt(20.0).children(go)) }
-    let top = row().justify_between().gap(12.0).py(16.0).child(small(format!("{APP_NAME} #{}", no(day))))
+        .map(|p| k.words(format!("This week’s pattern: {}", p.topic), 16.0, 400.0, 1.5).color(k.on_sun).mt(14.0 * gap));
+    if !go.is_empty() { talk = talk.child(col().gap(10.0).mt(20.0 * gap).children(go)) }
+    let top = row().justify_between().gap(12.0).py(16.0 * gap).child(small(format!("{APP_NAME} #{}", no(day))))
         .child(small(if run > 0 { format!("{} in a row", days(run)) } else { dates::long(day) }).shrink());
-    let hero = k.sides(col()).fill(k.sun).clip_rounded(0.0).child(top)
-        .child(sun(k, shown, (k.vw * 0.74).min(330.0), k.turn != 0).mt(4.0))
-        .child(talk.children(pattern));
+    let wide = (k.vw * 0.74).min(330.0).min(((k.vh - 512.0) * 1.8).max(60.0));
+    let hero = k.sides(col()).fill(k.sun).clip_rounded(0.0).grow(1.0).child(top)
+        .child(col().grow(1.0).justify_center().pt(4.0).pb(20.0 * gap)
+            .child(sun(k, shown, wide, k.turn != 0))
+            .child(talk.children(pattern)));
 
-    let week = (!s.log.is_empty()).then(|| k.sides(col()).pt(30.0)
-        .child(row().justify_between().items_center().gap(12.0).child(k.title("Your last seven days", 24.0).shrink()).child(k.link("History", Act::History, k.ink).key("history")))
-        .child(row().mt(12.0).gap(GAP).children((day.saturating_sub(6)..=day).map(|d| cell(s, k, d, dates::initial(d).into())))));
+    let (cards, lessons) = (s.deck().len(), lessons::all().lessons.len());
+    let kept = match cards { 0 => format!("{lessons} lessons"), 1 => format!("1 card and {lessons} lessons"), n => format!("{n} cards and {lessons} lessons") };
+    let played = match s.log.iter().filter(|e| e.day >= dates::FIRST).count() { 0 => "Starts today".into(), 1 => "1 puzzle played".into(), n => format!("{n} puzzles played") };
+    let door = |key: &'static str, name: &str, words: String, to| press(col(), to).key(key).label(format!("{name}, {words}"))
+        .grow(1.0).flex_basis(0.0).min_w(0.0).min_h(64.0).px(16.0).py(12.0).gap(1.0).radius(16.0).fill(k.boxed)
+        .child(k.words(name, 19.0, 700.0, 1.3)).child(k.words(words, 15.0, 400.0, 1.4).color(k.soft));
+    let doors = k.sides(row()).pt(14.0).pb(14.0 + k.safe[2]).gap(10.0)
+        .child(door("library", "Library", kept, Act::Library)).child(door("history", "History", played, Act::History));
+    // It fills the screen, and is taller when the text needs it. The strip keeps the clock and battery on yellow then.
+    screen(el().h(k.safe[0]).fill(k.sun), col().min_h(k.vh - k.safe[0]).child(hero).child(doors), None)
+}
 
+pub fn library(s: &Game, k: &Look) -> El {
     let deck = s.deck();
     let cards = (!deck.is_empty()).then(|| k.sides(col()).pt(30.0)
         .child(k.title("Pattern cards", 24.0))
@@ -68,7 +81,7 @@ pub fn home(s: &Game, k: &Look) -> El {
     let next = s.next_id();
     let learned = (0..all.lessons.len()).filter(|i| s.best(*i).is_some()).count();
     let mut library = k.sides(col()).pt(30.0)
-        .child(k.title("The library", 24.0))
+        .child(k.title("Lessons", 24.0))
         .child(k.soft(format!("{learned} of {} lessons done. Play these as often as you like. They don’t change your daily score.", all.lessons.len())).mt(4.0));
     for (u, unit) in all.units.iter().enumerate() {
         library = library.child(k.bold(unit).role("heading").mt(22.0).mb(8.0));
@@ -96,9 +109,8 @@ pub fn home(s: &Game, k: &Look) -> El {
         .child(k.title("Working with your agent", 24.0))
         .child(k.soft(if tips.is_empty() { "Each puzzle you finish adds one habit here." } else { "One habit from each puzzle you finish." }).mt(4.0).mb(14.0))
         .children(tips.into_iter().map(|t| el().py(12.0).border_sides([1.0, 0.0, 0.0, 0.0], k.line).child(k.body(t).grow(1.0).min_w(0.0))));
-    let foot = k.sides(col()).pt(28.0).pb(28.0 + k.safe[2]).child(account::where_saved(s, k));
-    // The strip keeps the clock and battery on yellow while the page scrolls.
-    screen(el().h(k.safe[0]).fill(k.sun), col().child(hero).children(week).children(cards).child(library).child(habits).child(foot), None)
+    let foot = k.sides(col()).pt(28.0).pb(28.0 + k.safe[2]).children(account::keep_it(s, k).map(|e| e.pb(28.0))).child(account::where_saved(s, k));
+    screen(bar(k, "Library", None), k.slide(col()).children(cards).child(library).child(habits).child(foot), None)
 }
 
 pub fn card(s: &Game, k: &Look) -> El {

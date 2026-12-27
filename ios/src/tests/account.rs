@@ -158,7 +158,10 @@ impl Rig {
 #[test]
 fn nothing_mentions_accounts_until_there_are_some() {
     let mut p = Phone::new(Prefs::at(store("plain")));
+    p.s().library();
+    p.settle();
     p.sees("saved on this device only");
+    assert!(p.find("log-in").is_none());
     p.s().history();
     p.settle();
     assert!(p.find("log-in").is_none());
@@ -408,6 +411,8 @@ fn account_screens_fit() {
         a.p.rt.set_system_text_scale(scale);
         a.p.s().history();
         fits(&mut a.p, width, "history, not logged in");
+        a.p.s().library();
+        fits(&mut a.p, width, "library, not logged in");
         a.p.s().open_account();
         fits(&mut a.p, width, "logins, loading");
         a.run();

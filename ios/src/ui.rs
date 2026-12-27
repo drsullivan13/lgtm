@@ -15,9 +15,11 @@ use rune::{
 /// Everything a tap can do. Every button goes through `act`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Act {
-    Home,
-    /// Closes a screen, back to the history if that's where it was opened.
+    /// Goes back to where the screen was opened from. A past result goes home.
+    Close,
+    /// Leaves a result, back to the history if that's where it was opened.
     Done,
+    Library,
     History,
     Month(i32),
     Again,
@@ -73,8 +75,9 @@ pub fn encoded(t: &str) -> String {
 pub fn act(s: &mut Game, act: Act, tx: &mut Tx) {
     if s.motion.busy() { return }
     match act {
-        Act::Home => s.home(),
-        Act::Done => if s.from_history { s.history() } else { s.home() },
+        Act::Close => s.close(),
+        Act::Done => if s.from_history { s.history() } else { s.close() },
+        Act::Library => s.library(),
         Act::History => s.history(),
         Act::Month(by) => {
             s.turn_month(by);
@@ -296,6 +299,7 @@ struct Look {
     /// Room for content between the side margins.
     width: f32,
     vw: f32,
+    vh: f32,
     turn: i8,
 }
 
@@ -304,7 +308,7 @@ const SIDE: f32 = 18.0;
 impl Look {
     fn new(s: &Game, cx: &Cx<Game>) -> Look {
         let pick = |light, dark| Color::srgb(if cx.system_dark() { dark } else { light });
-        let (safe, vw) = (cx.safe_area(), cx.window_size().0);
+        let (safe, (vw, vh)) = (cx.safe_area(), cx.window_size());
         Look {
             bg: pick(0xffffff, 0x17161c),
             ink: pick(0x17161c, 0xf6f4ef),
@@ -325,6 +329,7 @@ impl Look {
             safe,
             width: vw - safe[1].max(SIDE) - safe[3].max(SIDE),
             vw,
+            vh,
             turn: s.turn,
         }
     }
@@ -379,6 +384,7 @@ pub fn view(s: &Game, cx: &mut Cx<Game>) -> El {
         (Some(c), Screen::Lesson) => pages::lesson(s, c, &k),
         (Some(c), Screen::Play) => rounds::round(s, c, &k),
         (Some(c), Screen::Result) => result::result(s, c, &k),
+        (_, Screen::Library) => pages::library(s, &k),
         (_, Screen::History) => pages::history(s, &k),
         (_, Screen::Account) => account::account(s, &k),
         (_, Screen::Card) if s.card.is_some() => pages::card(s, &k),
@@ -397,7 +403,7 @@ fn bar(k: &Look, title: &str, steps: Option<(usize, usize)>) -> El {
     let cross = Shape::new()
         .stroke([[3.0, 3.0], [17.0, 17.0]], 3.0, k.on_sun)
         .stroke([[17.0, 3.0], [3.0, 17.0]], 3.0, k.on_sun);
-    let close = press(el(), Act::Home).key("close").label("Close").size(44.0, 44.0).ml(-12.0).center()
+    let close = press(el(), Act::Close).key("close").label("Close").size(44.0, 44.0).ml(-12.0).center()
         .child(el().size(20.0, 20.0).shape(cross));
     let steps = steps.map(|(at, all)| {
         row().gap(5.0).role("image").label(format!("Step {at} of {all}")).children((1..=all).map(|i| {
@@ -480,7 +486,7 @@ fn fullness(lines: usize) -> String { if lines == 5 { "Full sun. You own this on
 /// The front of a pattern card, to tap. The sun in its corner fills up.
 fn front(k: &Look, topic: &str, words: &str, lines: usize, day: u32) -> El {
     press(row(), Act::Card(day)).label(format!("{topic}. {}", if words.starts_with(&fullness(lines)) { words.to_owned() } else { format!("{} {words}", fullness(lines)) }))
-        .radius(16.0).fill(k.sun).border_sides([0.0, 0.0, 10.0, 0.0], k.disc).pl(16.0).pr(14.0).gap(12.0)
+        .radius(16.0).fill(k.sun).border_sides([0.0, 0.0, 10.0, 0.0], k.disc).pl(16.0).pr(14.0).pb(10.0).gap(12.0)
         .child(col().py(16.0).gap(4.0).grow(1.0).min_w(0.0).child(k.words(topic, 20.0, 700.0, 1.3).color(k.on_sun)).child(k.body(words).color(k.on_sun)))
         .child(col().self_end().child(sun(k, lines, 66.0, false)))
 }

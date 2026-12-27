@@ -1,11 +1,14 @@
 # Checks the puzzles, then puts app/ on https://drsullivan13.github.io/lgtm/.
+# Once a day it also makes sure that the next days have a puzzle, and fails if the supply is low, so GitHub sends an email.
 name: Publish
 on:
   push:
     branches: [main]
+  schedule:
+    - cron: "17 7 * * *"
   workflow_dispatch:
 permissions:
-  contents: read
+  contents: write
   pages: write
   id-token: write
 concurrency:
@@ -18,6 +21,18 @@ jobs:
       url: ${{ steps.deploy.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Use spare puzzles if fewer than 4 days are ready
+        if: github.event_name != 'push'
+        run: |
+          python3 tools/puzzles.py --fill 4
+          git add -A puzzles app/daily
+          git diff --cached --quiet && exit 0
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Use spare puzzles for the next days"
+          git push
       - run: python3 tools/puzzles.py
       - run: git diff --exit-code app/daily
       - uses: actions/upload-pages-artifact@v3
@@ -25,3 +40,18 @@ jobs:
           path: app
       - id: deploy
         uses: actions/deploy-pages@v4
+  supply:
+    if: github.event_name != 'push'
+    needs: publish
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Yesterday, today and the next three days are live
+        run: |
+          for i in -1 0 1 2 3; do
+            curl -fsS --retry 5 --retry-all-errors "https://drsullivan13.github.io/lgtm/daily/$(date -u -d "$i day" +%F).json" | python3 -c 'import json, sys; p = json.load(sys.stdin); print(p["date"], p["title"])'
+          done
+      - name: At least 21 days are ready
+        run: python3 tools/puzzles.py --need 21

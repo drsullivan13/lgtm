@@ -208,12 +208,18 @@ fn race(s: &Game, c: &Play, title: &str, k: &Look) -> El {
     let part = s.motion.race();
     let now = (most as f64 * part).round() as u64;
     let track = k.width - 32.0;
+    let amount = |work: u64| format!("{} {}", commas(work), r.unit);
+    // A long number goes under its name, for both lanes and for the whole race, so nothing jumps.
+    let long = [(&r.slow, slow), (&r.fast, fast)].iter().any(|(name, work)| {
+        let letters = name.chars().count() + 2 + amount(*work).chars().count();
+        letters as f32 * 8.2 * k.zoom + 12.0 > track
+    });
     let lane = |name: &str, work: u64, fill: Color| {
         let (work, over) = if part < 1.0 { (work.min(now), work <= now) } else { (work, false) };
         col().mt(8.0).gap(4.0)
-            .child(row().justify_between().gap(12.0)
-                .child(k.words(if over { format!("{name} ✓") } else { name.to_owned() }, 17.0, 600.0, 1.5).grow(1.0).min_w(0.0))
-                .child(k.words(format!("{} {}", commas(work), r.unit), 17.0, 600.0, 1.5)))
+            .child(if long { col() } else { row().justify_between().gap(12.0) }
+                .child(k.words(if over { format!("{name} ✓") } else { name.to_owned() }, 17.0, 600.0, 1.5).min_w(0.0))
+                .child(k.words(amount(work), 17.0, 600.0, 1.5)))
             .child(el().w(track).h(22.0).radius(6.0).fill(k.line).clip_rounded(6.0).a11y_hidden()
                 .child(el().h(22.0).w((track as f64 * work as f64 / most as f64).max(2.0) as f32).fill(fill).instant_changes()))
     };

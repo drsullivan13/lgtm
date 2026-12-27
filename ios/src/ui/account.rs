@@ -50,7 +50,7 @@ pub fn account(s: &Game, k: &Look) -> El {
     screen(bar(k, title, None), body.pb(24.0 + k.safe[2]), None)
 }
 
-/// An invitation to log in, for the foot of the history. Without accounts, or once someone has one, there's nothing.
+/// An invitation to log in, for the foot of the history and the library. Without accounts, or once someone has one, there's nothing.
 pub fn keep_it(s: &Game, k: &Look) -> Option<El> {
     let a = &s.account;
     (a.ready() && a.known && a.user.is_none() && s.owner.is_none()).then(|| col().key("keep-it").gap(10.0).pt(12.0)
