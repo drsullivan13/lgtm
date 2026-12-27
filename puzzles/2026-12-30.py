@@ -18,6 +18,8 @@ P = dict(kind='case', topic='Sliding window', title='One free pass', hook='Every
     budget=['O(n) time, O(1) space. Two positions and a count are enough.', 'O(n) time, O(n) space. Save the best streak that ends on each day.', 'O(n log n) time, O(1) space. Sort the skipped days first.'],
     proof=['Compare it with the old version on 1,000 random calendars.', 'Compare it with the old version on my own calendar.', 'Check that 4,000 days use less than 1 MB.'],
     why='A new window today throws away good days before it. Memory is easy to check, but a small answer can still be wrong. The old version is slow but right, so it’s a perfect referee.', tip='Use the slow, right version to check the fast one on random input.'),
+  recall=dict(q='Your agent made slow code fast. What’s the best check that it’s still right?', o=['The slow version, on random input', 'A timer, on the biggest input', 'A second look at the new code'],
+    why='The old version is slow but right. Random input finds the odd cases that nobody thinks of.'),
   fix=dict(say='Done, with two positions and a count. It agrees with the old version on 1,000 random calendars.',
     code=['def longest_streak(days):', '  start = skips = best = 0', '  for end, done in enumerate(days):', '    if not done:', '      skips += 1', '    while skips > 1:', '      if not days[start]:', '        skips -= 1', '      start += 1', '    best = max(best, end - start + 1)', '  return best'],
     ok=True, why='The start moves until exactly one skip is left, and the count goes down only when a skipped day leaves. The referee agrees too. Ship it.'))

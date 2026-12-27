@@ -45,7 +45,7 @@ def healthy(mod, code):
 BUILD = {"topic", "title", "hook", "idea", "cue", "viz", "task", "code", "tiles", "no", "cost", "race", "steer"}
 REVIEW = {"kind", "topic", "title", "hook", "idea", "cue", "viz", "pr", "cost", "race", "steer", "fix"}
 PATTERNS = json.loads((ROOT / "puzzles/patterns.json").read_text())
-CASE = {"kind", "topic", "title", "hook", "idea", "cue", "viz", "symptom", "cost", "hands", "race", "steer", "fix"}
+CASE = {"kind", "topic", "title", "hook", "idea", "cue", "viz", "symptom", "cost", "hands", "race", "steer", "fix", "recall"}
 PARTS = {"review": ("wrong", "change", "proof"), "case": ("idea", "budget", "proof")}
 
 def shape(p):
@@ -81,13 +81,15 @@ def shape(p):
         if kind == "case": need(sum(len(s[k][0]) == max(map(len, s[k])) for k in PARTS[kind]) < 3, "the longest choice is the right one every time")
         prose += [fix["say"], fix["why"], *(x for k in PARTS[kind] for x in s[k])]
     if kind == "case":
-        y, h = p["symptom"], p["hands"]
+        y, h, m = p["symptom"], p["hands"], p["recall"]
+        short(m["q"], 100, "recall question"); short(m["why"], 160, "recall reason"); need(len(set(m["o"])) == 3, "three recall choices, the right one first")
+        for x in m["o"]: short(x, 50, f"recall choice {x!r}")
         need(p["topic"] in PATTERNS, f"{p['topic']} needs a card in patterns.json")
         short(y["say"], 170, "symptom"); need(len(y["bars"]) == len(y["after"]) == 3, "three bars, before and after")
         for name, text, _ in y["bars"]: short(name, 20, "bar name"); short(text, 7, "bar value")
         need(4 <= len(h["c"]) <= 8 and h["a"] == sorted(set(h["a"])), "four to eight things to tap")
         short(h["q"], 110, "hands question"); short(h["say"], 130, "hands help"); short(h["why"], 230, "hands reason"); short(h["on"], 6, "on"); short(h["off"], 6, "off")
-        prose += [y["say"], h["q"], h["say"], h["why"]]
+        prose += [m["q"], m["why"], *m["o"], y["say"], h["q"], h["say"], h["why"]]
     elif kind == "review":
         pr = p["pr"]
         short(pr["name"], 34, "pull request name"); short(pr["say"], 160, "agent message")
@@ -138,6 +140,7 @@ def check(file):
             for k in PARTS[p["kind"]]:
                 o = s.pop(k); right = o[0]; mix.shuffle(o); parts.append({"o": o, "a": o.index(right)})
             s["parts"] = parts
+            if p["kind"] == "case": m = p["recall"]; right = m["o"][0]; mix.shuffle(m["o"]); m["a"] = m["o"].index(right)
         else:
             p["kind"] = "build"
             good = [o for o in itertools.permutations(range(8), 5) if works(p, mod, o)]

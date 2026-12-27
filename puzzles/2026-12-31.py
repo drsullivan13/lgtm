@@ -18,6 +18,8 @@ P = dict(kind='case', more=['Cloudflare: How we built rate limiting', 'https://b
     budget=['O(1) time for each login on average, and memory for one minute.', 'O(log n) time for each login, and memory for every try.', 'O(1) time for each login, and one number for each user.'],
     proof=['Replay a full day of logins. Memory should level off.', 'Replay the first minute of the day. Each login should take 1 ms.', 'Try six logins in a row. The sixth should be blocked.'],
     why='A counter that resets lets someone try 5 times at 0:59 and 5 more at 1:00. Binary search is fast, but it still keeps everything. And a leak only shows if you run it for long enough.', tip='If a restart fixes it, ask your agent what keeps growing.'),
+  recall=dict(q='A restart fixes it every time. What do you look for first?', o=['Something that keeps growing', 'A query that was always slow', 'A limit that’s set too low'],
+    why='A restart empties memory. If that helps, something was filling it: a list, a cache, or connections nobody closed.'),
   fix=dict(say='Done, with one queue per user. I replayed a full day, and memory levels off after the first minute.',
     code=['def allow(user, now):', '  recent = tries[user]', '  while recent and recent[0] <= now - 60:', '    recent.popleft()', '  if len(recent) >= 5:', '    return False', '  recent.append(now)', '  return True'],
     ok=True, why='Old tries leave from the front, and a try at exactly 60 seconds is out. Blocked tries aren’t added, so people get back in after a minute. Ship it.'))

@@ -18,6 +18,8 @@ P = dict(kind='case', topic='Sliding window', title='The best month', hook='The 
     budget=['O(n) time, O(1) space. The length of the stretch shouldn’t matter.', 'O(n × k) time, O(1) space. Share the work over all cores.', 'O(n) time, O(n × k) space. Keep the days of every stretch.'],
     proof=['Time stretches of 30 and 360 days. They should take the same time.', 'Time 10 and 20 years of history. The time should double, not go up four times.', 'Time a stretch of 30 days. It should be faster than before.'],
     why='No stretch comes up twice, so saving totals helps nothing. And the slow version also doubles when the history doubles. Only a longer stretch tells the two apart.', tip='Ask for proof that the old version would fail.'),
+  recall=dict(q='A 30-day total slides by one day. How many days do you look at?', o=['Two', 'One', 'Thirty'],
+    why='One day leaves and one comes in. The other 29 are already in the total.'),
   fix=dict(say='Done. It keeps a running total now. 30 days and 360 days both take 10 ms.',
     code=['def best_stretch(steps, k):', '  total = sum(steps[:k])', '  best = total', '  for i in range(k, len(steps)):', '    total += steps[i] - steps[i - k]', '    best = max(best, total)', '  return best'],
     ok=True, why='The ends are right: day i comes in, day i − k goes out. It also counts the first stretch, which is easy to forget. Ship it.'))

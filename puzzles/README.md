@@ -46,6 +46,9 @@ page and read it before you link it. Prefer the people who built or teach the th
   message never hints at whether there's a bug. Vary whether there's a bug,
   so nobody can guess from a pattern. The reason names an input that breaks it.
 - **The choices give nothing away.** About the same length and the same tone, and the right one isn't always the longest.
+- **`recall` comes back later.** Two days after a puzzle, then 7, 21 and 60 days after each right answer, people get this one
+  question again. It has to make sense to someone who has forgotten the story, and ask for the idea, not a detail. Three
+  choices, the right one first.
 - **The tip is one habit** to use with an agent the same day.
 - `healthy(e)` compares the code with a simple, slow, right version on many small inputs. `GOOD` is needed when the
   agent's code has a bug. `slow(n)` and `fast(n)` count the work for the race.

@@ -18,6 +18,8 @@ P = dict(kind='case', more=['cp-algorithms: Minimum queue', 'https://cp-algorith
     budget=['O(n) time in total. Each value goes in once and comes out once.', 'O(n log k) time in total. Keep the window in a heap.', 'O(n × k) time, but only when the highest value leaves.'],
     proof=['Compare with the slow version when the wind only drops.', 'Compare with the slow version when the wind only rises.', 'Compare with the slow version when the wind doesn’t change.'],
     why='Two values run out once both have left. On rising or steady wind, each new value beats the old ones, so nothing gets too old. Only dropping wind tests that part.', tip='Choose the test input that uses the risky line.'),
+  recall=dict(q='You track the highest value in a window, and a bigger one arrives. What can you forget?', o=['Every smaller value before it', 'The value that was highest', 'Nothing until a value leaves'],
+    why='Smaller values that came earlier also leave earlier, so they can never be the highest again.'),
   fix=dict(say='Done, with a queue of values that can still win. 5 or 60 minutes, it takes 20 ms, and a morning of rising wind matches the slow version.',
     code=['def highs(wind, k):', '  queue, out = deque(), []', '  for i, speed in enumerate(wind):', '    while queue and wind[queue[-1]] <= speed:', '      queue.pop()', '    queue.append(i)', '    if queue[0] < i - k:', '      queue.popleft()', '    if i >= k - 1:', '      out.append(wind[queue[0]])', '  return out'],
     ok=False, why='Old values leave one step late. With k = 2 and 9, 5, 3 it says 9, 9, not 9, 5. It needs <= i - k. The agent tested rising wind, where this line never runs.'))
