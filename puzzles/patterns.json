@@ -1,11 +1,119 @@
 {
   "Sliding window": {
     "say": "Keep one stretch of the list and move its two ends. Never start over.",
-    "when": ["You want the longest, shortest or best stretch in a row", "Each step adds one item at the end or drops one at the start", "The question is about recent things, like the last 60 seconds"],
-    "code": ["start = 0", "for end in range(len(items)):", "  add(items[end])", "  while broken():", "    remove(items[start])", "    start += 1", "  best = max(best, end - start + 1)"],
+    "when": [
+      "You want the longest, shortest or best stretch in a row",
+      "Each step adds one item at the end or drops one at the start",
+      "The question is about recent things, like the last 60 seconds"
+    ],
+    "code": [
+      "start = 0",
+      "for end in range(len(items)):",
+      "  add(items[end])",
+      "  while broken():",
+      "    remove(items[start])",
+      "    start += 1",
+      "  best = max(best, end - start + 1)"
+    ],
     "time": "O(n). Each item goes in once and out once.",
     "space": "Only what you count about the window.",
     "trap": "Shrinking with if when it needs while, or letting the start move backward.",
-    "more": ["USACO Guide: Two pointers", "https://usaco.guide/silver/two-pointers"]
+    "more": [
+      "USACO Guide: Two pointers",
+      "https://usaco.guide/silver/two-pointers"
+    ]
+  },
+  "Two pointers": {
+    "say": "Two positions in one walk. Each step rules something out for good.",
+    "when": [
+      "The list is sorted, and you want two things that fit together",
+      "Two sorted lists need to be matched or merged",
+      "You move things around in place, with no second list"
+    ],
+    "code": [
+      "left, right = 0, len(items) - 1",
+      "while left < right:",
+      "  if too_big(left, right):",
+      "    right -= 1",
+      "  else:",
+      "    note(left, right)",
+      "    left += 1"
+    ],
+    "time": "O(n). Every step moves one of them, and they never go back.",
+    "space": "O(1). Two positions.",
+    "trap": "Moving one without a reason why the item it leaves can’t be in the answer.",
+    "more": [
+      "ByteByteGo: Introduction to two pointers",
+      "https://bytebytego.com/courses/coding-patterns/two-pointers/introduction-to-two-pointers"
+    ]
+  },
+  "Binary search": {
+    "say": "Ask a question in the middle that rules out half of what’s left.",
+    "when": [
+      "The answers go no, no, no, yes, yes, yes",
+      "You want the smallest value that’s enough, or the largest that fits",
+      "Each look is slow: a disk, a network, a long test"
+    ],
+    "code": [
+      "low, high = 0, len(items)",
+      "while low < high:",
+      "  mid = (low + high) // 2",
+      "  if enough(mid):",
+      "    high = mid",
+      "  else:",
+      "    low = mid + 1",
+      "return low"
+    ],
+    "time": "O(log n) looks. A million takes 20.",
+    "space": "O(1). Two ends.",
+    "trap": "Throwing out the middle when it could be the answer, or keeping it and never finishing.",
+    "more": [
+      "Joshua Bloch: Nearly all binary searches are broken",
+      "https://research.google/blog/extra-extra-read-all-about-it-nearly-all-binary-searches-and-mergesorts-are-broken/"
+    ]
+  },
+  "Hashing": {
+    "say": "Turn “have I seen this?” into one look, by choosing the right key.",
+    "when": [
+      "You look for the same kind of thing again and again",
+      "Things belong together if they share something",
+      "The same slow work gets done twice"
+    ],
+    "code": [
+      "groups = {}",
+      "for item in items:",
+      "  key = what_makes_it_equal(item)",
+      "  groups.setdefault(key, [])",
+      "  groups[key].append(item)"
+    ],
+    "time": "O(1) per look on average, plus the time to make the key.",
+    "space": "O(n). You pay for speed with memory.",
+    "trap": "A key that leaves something out, so different things look the same.",
+    "more": [
+      "Crafting Interpreters: Hash tables",
+      "https://craftinginterpreters.com/hash-tables.html"
+    ]
+  },
+  "Stacks and queues": {
+    "say": "Keep what’s still waiting, in the order you’ll need it.",
+    "when": [
+      "The newest thing has to be finished first: undo, nesting",
+      "The oldest thing has to be served first: jobs, lines",
+      "Each item waits for the next one that beats it"
+    ],
+    "code": [
+      "waiting = []",
+      "for i, item in enumerate(items):",
+      "  while waiting and beats(item):",
+      "    finish(waiting.pop(), i)",
+      "  waiting.append(i)"
+    ],
+    "time": "O(1) for each push and pop. O(n) for a whole pass.",
+    "space": "O(n) at worst, if everything has to wait.",
+    "trap": "Taking from the front of a plain list. Everything behind it has to move up.",
+    "more": [
+      "USACO Guide: Stacks",
+      "https://usaco.guide/gold/stacks"
+    ]
   }
 }

@@ -4,10 +4,30 @@ One file per day, named for its date. Everyone gets the same puzzle on that date
 2026-12-26, and there can't be gaps. `python3 tools/puzzles.py` checks every puzzle and writes `app/daily/`;
 `--status` shows how many days are ready.
 
+## Never a morning without one
+
+- Keep at least 35 days ready.
+- Every night, GitHub checks that the next days are live. If fewer than 21 are ready, the run fails and GitHub sends an email.
+- If fewer than 4 are ready, it uses puzzles from `spare/` by itself. Don't take from `spare/` when you write a new week, and
+  add one when you have a good one left over.
+
+## Never the same one twice
+
+`tools/puzzles.py` compares each puzzle with all the others, the spare ones and the lessons in the library. It fails if:
+
+- the code is nearly the same once the names are taken out,
+- the story is nearly the same (three puzzles about photo apps were too many),
+- a sentence, a choice, a tip or a title comes back,
+- a pattern comes back within eight weeks.
+
+It also puts small bugs into the good code, one at a time, and fails if `healthy` doesn't notice most of them. And when the
+agent's code has a bug, `claim(bad, good)` has to run the example that the reason gives, so that what we tell people is true.
+What it can't see is the same idea in other words. Read the titles, hooks and recall questions of the last eight weeks first.
+
 - **Monday to Saturday:** `kind='case'`. An app is struggling: read the signs, do one step by hand, brief the agent, check
   its code. Copy the shape of `2026-12-29.py`.
-- **Sunday:** five lines to put in order, a breather. Copy `2026-12-27.py`, or move one in from `spare/`.
-- **Now and then:** `kind='review'`, an agent's pull request. `spare/` has seven.
+- **Sunday:** five lines to put in order, a breather. Copy `2026-12-27.py`.
+- **Now and then:** `kind='review'`, an agent's pull request. `spare/` has six, kept for emergencies.
 
 ## A week is one pattern
 

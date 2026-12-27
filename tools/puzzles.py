@@ -2,6 +2,8 @@
 
   python3 tools/puzzles.py           check everything and write the files the apps download
   python3 tools/puzzles.py --status  show how many days are ready
+  python3 tools/puzzles.py --fill 3  if fewer than 3 days are ready, use puzzles from puzzles/spare/
+  python3 tools/puzzles.py --need 14 fail if fewer than 14 days are ready
 
 Two kinds of puzzle:
   build   Put five lines in order. Passes only if exactly one of the 6,720 arrangements works.
@@ -11,7 +13,7 @@ Two kinds of puzzle:
           agent's second try. The first must be unhealthy, the good one healthy, and the second
           try must match `ok`. The numbers in the race are measured by running the code.
 """
-import datetime, itertools, json, random, runpy, sys
+import datetime, itertools, json, random, runpy, signal, sys
 from multiprocessing import Pool
 from pathlib import Path
 
@@ -19,9 +21,11 @@ sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parent.parent
 FIRST = datetime.date(2026, 12, 26)  # Puzzle 1. The apps use the same date, so never change it.
 FILES = sorted((ROOT / "puzzles").glob("20*.py"))
+SPARE = sorted((ROOT / "puzzles/spare").glob("*.py"))
 
 sys.path.insert(0, str(ROOT / "tools"))
 from check_lessons import LESSONS, INF, limit
+from fresh import bugs, repeats
 
 def works(p, mod, order):
     src = "\n".join("  " * d + (x if isinstance(x, str) else p["tiles"][order[x]]) for d, x in p["code"])
@@ -41,6 +45,19 @@ def run(mod, code):
 def healthy(mod, code):
     try: return mod["healthy"](run(mod, code)) is True
     except Exception: return False
+
+class Stuck(Exception): pass
+def stuck(*_): raise Stuck
+
+def caught(mod, code):
+    """How many small bugs the puzzle's own test notices, and how many there were. A bug can also make it run forever."""
+    signal.signal(signal.SIGALRM, stuck); found = total = 0
+    for x in bugs(code):
+        total += 1; signal.setitimer(signal.ITIMER_REAL, 3)
+        try: found += mod["healthy"](run(mod, x)) is not True
+        except (Exception, Stuck): found += 1
+        finally: signal.setitimer(signal.ITIMER_REAL, 0)
+    return found, total
 
 BUILD = {"topic", "title", "hook", "idea", "cue", "viz", "task", "code", "tiles", "no", "cost", "race", "steer"}
 REVIEW = {"kind", "topic", "title", "hook", "idea", "cue", "viz", "pr", "cost", "race", "steer", "fix"}
@@ -122,7 +139,13 @@ def check(file):
             fix, s = p["fix"], p["steer"]
             good = mod.get("GOOD", fix["code"])
             if not healthy(mod, good): bad.append("the good version isn't healthy")
+            found, total = caught(mod, good)
+            if found < (0.5 if p["kind"] == "review" else 0.7) * total: bad.append(f"the test only notices {found} of {total} small bugs in the good version")
+            if p["kind"] == "case" and not fix["ok"] and file.stem >= "2027-01-04":
+                if "claim" not in mod: bad.append("claim(bad, good) should run the example from the reason")
+                elif mod["claim"](run(mod, fix["code"]), run(mod, good)) is not True: bad.append("the example in the reason isn't what the code does")
             if healthy(mod, fix["code"]) is not fix["ok"]: bad.append(f"the agent's code doesn't match ok={fix['ok']}")
+            p["good"] = good
             diff = [i for i, (x, y) in enumerate(zip(fix["code"], good)) if x != y]
             if not fix["ok"]:
                 if len(diff) == 1 and len(fix["code"]) == len(good): fix["a"], fix["now"] = diff[0], good[diff[0]]
@@ -163,19 +186,38 @@ def cards():
         if "—" in str(c) or "'" in "".join((c["say"], c["time"], c["space"], c["trap"], *c["when"])): bad.append(f"{name}: no em dashes, and ’ in prose")
     return bad
 
-def ready():
+def ready(say=True):
     days = {datetime.date.fromisoformat(f.stem) for f in (ROOT / "app/daily").glob("20*.json")}
     today = datetime.datetime.now(datetime.timezone.utc).date(); last = today
     while last in days: last += datetime.timedelta(1)
-    print(f"{(last - today).days} days ready from {today} (UTC). The next day without a puzzle is {last}.")
+    if say: print(f"{(last - today).days} days ready from {today} (UTC). The next day without a puzzle is {last}. {len(SPARE)} more in puzzles/spare/.")
+    return (last - today).days, last
+
+def fill(days):
+    """Nobody wrote the next puzzles? Then use the spare ones, so that no morning is without one."""
+    have, day = ready(False)
+    while have < days and SPARE:
+        sunday = day.weekday() == 6
+        file = next((f for f in SPARE if ("kind='review'" not in f.read_text()) is sunday), SPARE[0])
+        SPARE.remove(file); file.rename(ROOT / f"puzzles/{day}.py"); print(f"{file.stem} is now the puzzle for {day}")
+        have, day = have + 1, day + datetime.timedelta(1)
+    FILES[:] = sorted((ROOT / "puzzles").glob("20*.py"))
+
+def number(flag): return int(sys.argv[sys.argv.index(flag) + 1])
 
 def main():
     if "--status" in sys.argv: return ready()
+    if "--need" in sys.argv: return sys.exit(ready()[0] < number("--need"))
+    if "--fill" in sys.argv: fill(number("--fill"))
     bad = cards()
     if bad: print("FAIL  patterns.json", *bad, sep="  ")
     failed, titles, spots = len(bad), {l["title"].lower(): "a lesson" for l in LESSONS}, []
-    with Pool() as pool: results = pool.map(check, FILES, chunksize=1)
-    for i, (day, p, bad) in enumerate(results):
+    with Pool() as pool: results = pool.map(check, FILES + SPARE, chunksize=1)
+    again = repeats([(day, p) for day, p, _ in results if p], LESSONS)
+    results = [(day, p, bad + again.get(day, [])) for day, p, bad in results]
+    for name, p, bad in results[len(FILES):]:
+        print("ok  " if not bad else "FAIL", "spare", p["title"] if p else name, *bad, sep="  "); failed += bool(bad)
+    for i, (day, p, bad) in enumerate(results[:len(FILES)]):
         n = (datetime.date.fromisoformat(day) - FIRST).days + 1
         if i + 1 != n: bad = bad + [f"should be puzzle {n}, but it's file {i + 1}. A day is missing"]
         if p and p["title"].lower() in titles: bad = bad + [f"same title as {titles[p['title'].lower()]}"]
@@ -183,6 +225,7 @@ def main():
         failed += bool(bad)
         if bad: continue
         titles[p["title"].lower()] = day; spots.append(p["cost"]["a"])
+        p.pop("good", None)
         out = json.dumps({"v": 1, "n": n, "date": day, **p}, ensure_ascii=False, separators=(",", ":")) + "\n"
         file = ROOT / f"app/daily/{day}.json"
         today = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
