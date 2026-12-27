@@ -67,7 +67,7 @@ const stock = async () => {
 };
 
 let cur = null;   // The puzzle on screen: either S.daily or a practice run, which isn't saved.
-let card = null;  // The pattern card on screen.
+let card = null, cardFrom = 'library';  // The pattern card on screen, and the screen it was opened from.
 let view = 'home', frame = 0, shownDay = today(), got = 'loading', month = null, busy = false, held = null;
 
 const entry = day => S.log.find(e => e.day === day);
@@ -165,22 +165,25 @@ const until = () => { const n = new Date(), m = Math.ceil((new Date(n.getFullYea
 const views = {
   home() {
     const day = today(), done = entry(day), c = S.daily, p = shelf[day], mid = !done && c?.day === day && started(c), run = streak();
-    const cards = deck(), learned = LESSONS.filter((_, i) => best(i) >= 0).length, up = nextId();
-    const tips = [...S.log.map(e => e.id === undefined ? shelf[e.day]?.steer.tip : LESSONS[e.id].steer.tip).reverse(), ...LESSONS.filter((_, i) => best(i) >= 0).map(x => x.steer.tip)];
-    const habits = [...new Set(tips.filter(Boolean))];
     const lit = done ? litFor(done.score) : mid ? Math.min(4, c.stage + 1) : 0;
     const talk = done ? `<h1 tabindex="-1">${done.score} out of 100</h1><p>${verdictFor(done.score, bugIn(done))}. Puzzle ${no(day) + 1} arrives in <span id="until">${until()}</span>.</p>
         <div class="go"><button class="btn" data-do="result" data-v="${day}">See and share your result</button></div>`
-      : got !== 'ready' ? `<h1 tabindex="-1">${{ loading: 'One moment', offline: 'No puzzle yet', update: 'Time to update' }[got]}</h1><p>${{ loading: 'Getting today’s puzzle.', offline: 'Today’s puzzle didn’t load. Check your connection and try again. The lessons below work offline.', update: `Today’s puzzle needs a newer ${NAME}. Update it, then come back.` }[got]}</p>${got === 'offline' ? '<div class="go"><button class="btn" data-do="again">Try again</button></div>' : ''}`
+      : got !== 'ready' ? `<h1 tabindex="-1">${{ loading: 'One moment', offline: 'No puzzle yet', update: 'Time to update' }[got]}</h1><p>${{ loading: 'Getting today’s puzzle.', offline: 'Today’s puzzle didn’t load. Check your connection and try again. The library works offline.', update: `Today’s puzzle needs a newer ${NAME}. Update it, then come back.` }[got]}</p>${got === 'offline' ? '<div class="go"><button class="btn" data-do="again">Try again</button></div>' : ''}`
       : `<h1 tabindex="-1">${esc(p.title)}</h1><p>${esc(p.hook)}</p><div class="go">${mid
         ? '<button class="btn" data-do="daily">Continue</button><button class="btn line" data-do="lesson">Read the lesson</button>'
         : `<button class="btn" data-do="daily">${{ case: 'Look into it', review: 'Start the review', build: 'Start building' }[p.kind]}</button><button class="btn line" data-do="lesson">Read the lesson first</button>`}</div>${p.kind === 'case' ? `<p class="pattern">This week’s pattern: ${esc(p.topic)}</p>` : ''}`;
-    return `<header class="hero"><div class="wrap top"><span>${NAME} #${no(day)}</span><span>${run ? `${days(run)} in a row` : date(day, { weekday: 'long', month: 'long', day: 'numeric' })}</span></div>
+const played = S.log.filter(e => e.day >= FIRST).length, cards = deck().size;
+    return `<div class="home"><header class="hero"><div class="wrap top"><span>${NAME} #${no(day)}</span><span>${run ? `${days(run)} in a row` : date(day, { weekday: 'long', month: 'long', day: 'numeric' })}</span></div>
       ${sun(lit, view === 'home' ? '' : 'rise')}<div class="talk"><div class="wrap">${talk}</div></div></header>
-    ${S.log.length ? `<section><div class="wrap"><div class="head"><h2>Your last seven days</h2><button class="more" data-do="history">History</button></div>
-      <div class="week">${Array.from({ length: 7 }, (_, i) => cell(day - 6 + i, date(day - 6 + i, { weekday: 'narrow' }))).join('')}</div></div></section>` : ''}
-    ${cards.size ? `<section><div class="wrap"><h2>Pattern cards</h2><p class="soft">Fill the five lines of each sun: one for every day at 90 or more, and one for every puzzle you still remember later.</p><div class="deck">${[...cards].map(([topic, x]) => `<button data-do="card" data-t="${esc(topic)}">${mini(topic)}<b>${esc(topic)}</b><span>${esc(x.card.say)}</span></button>`).join('')}</div></div></section>` : ''}
-    <section><div class="wrap"><h2>The library</h2><p class="soft">${learned} of ${LESSONS.length} lessons done. Play these as often as you like. They don’t change your daily score.</p>
+      <nav class="wrap doors"><button data-do="library"><b>Library</b><span>${cards ? `${cards === 1 ? '1 card' : `${cards} cards`} and ${LESSONS.length}` : LESSONS.length} lessons</span></button><button data-do="history"><b>History</b><span>${played ? played === 1 ? '1 puzzle played' : `${played} puzzles played` : 'Starts today'}</span></button></nav></div>`;
+  },
+
+  library() {
+    const cards = deck(), learned = LESSONS.filter((_, i) => best(i) >= 0).length, up = nextId();
+    const tips = [...S.log.map(e => e.id === undefined ? shelf[e.day]?.steer.tip : LESSONS[e.id].steer.tip).reverse(), ...LESSONS.filter((_, i) => best(i) >= 0).map(x => x.steer.tip)];
+    const habits = [...new Set(tips.filter(Boolean))];
+    return `${bar('Library')}<div class="lib">${cards.size ? `<section><div class="wrap"><h2>Pattern cards</h2><p class="soft">Fill the five lines of each sun: one for every day at 90 or more, and one for every puzzle you still remember later.</p><div class="deck">${[...cards].map(([topic, x]) => `<button data-do="card" data-t="${esc(topic)}">${mini(topic)}<b>${esc(topic)}</b><span>${esc(x.card.say)}</span></button>`).join('')}</div></div></section>` : ''}
+    <section><div class="wrap"><h2>Lessons</h2><p class="soft">${learned} of ${LESSONS.length} lessons done. Play these as often as you like. They don’t change your daily score.</p>
       ${UNITS.map((u, i) => `<div class="unit"><h3>${u}</h3><ol>${LESSONS.map((x, j) => {
         if (x.unit !== i) return '';
         const b = best(j);
@@ -188,7 +191,7 @@ const views = {
       }).join('')}</ol></div>`).join('')}</div></section>
     <section><div class="wrap"><h2>Working with your agent</h2><p class="soft">${habits.length ? 'One habit from each puzzle you finish.' : 'Each puzzle you finish adds one habit here.'}</p>
       ${habits.length ? `<ul class="tips">${habits.slice(0, 6).map(t => `<li>${esc(t)}</li>`).join('')}</ul>` : ''}</div></section>
-    <div class="wrap foot soft">Your scores are saved on this device only.</div>`;
+    <div class="wrap foot soft">Your scores are saved on this device only.</div></div>`;
   },
 
   history() {
@@ -496,8 +499,13 @@ function settled() {
 }
 
 const acts = {
-  home() { held = null; show('home', -1); },
-  card(_, b) { card = b.dataset.t; show('card'); },
+  /** Close goes back to where people came from: the library for a card or a lesson from it, or else the main page. */
+  home() {
+    const from = view === 'card' ? cardFrom : cur?.practice && ['lesson', 'play', 'result'].includes(view) ? 'library' : 'home';
+    held = null; show(from, -1);
+  },
+  library() { show('library'); },
+  card(_, b) { card = b.dataset.t; cardFrom = view; show('card'); },
   history() { if (view === 'home') month = null; held = null; show('history', view === 'result' ? -1 : 1); },
   month(v) { month += v; show('history', 0); app.querySelector(`[data-do=month][data-v="${v}"]:enabled, [data-do=month]:enabled`)?.focus({ preventScroll: true }); },
   again() { got = 'loading'; show('home', 0); open(); },
