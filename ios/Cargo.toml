@@ -19,6 +19,8 @@ rune = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958
     "aat", "accessibility", "autohint", "desktop-shell", "embedded-sans", "json", "layer-effects", "metal-backend",
     "partial-damage", "png", "retained-paint", "text-full", "tt-hinting", "uber-shaders", "woff2",
 ] }
+# Hashes for logging in. It's the part of Rune that its own networking uses, and has no parts of its own.
+rune-sha = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75" }
 
 [dev-dependencies]
 rune = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75", default-features = false, features = ["headless"] }

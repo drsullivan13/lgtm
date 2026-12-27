@@ -1,5 +1,6 @@
 //! LGTM, a daily coding puzzle for iPhone. Screens are in Rune, and the rules are in Blood.
 
+mod account;
 #[cfg(debug_assertions)]
 mod demo;
 mod dates;
@@ -55,7 +56,12 @@ fn app() -> App<Game> {
         let handle = handle.clone();
         net::puzzle(day, move |answer| handle.update(move |s, _| s.arrived(day, answer)));
     };
-    let new = move || Game::new(Prefs::open(STORE), today, Box::new(fetch));
+    let handle = app.handle();
+    let new = move || {
+        let mut s = Game::new(Prefs::open(STORE), today, Box::new(fetch));
+        s.account = account::start(move |change| handle.update(move |s, _| change(s)));
+        s
+    };
     #[cfg(feature = "timing")]
     let new = move || timing::step(("game.begin", "game.end"), new);
     app.init(new)

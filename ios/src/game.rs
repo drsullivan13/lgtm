@@ -1,5 +1,6 @@
 //! What is being played and what is saved. The rules themselves are in the Blood engine.
 
+use crate::account::{self, Account};
 use crate::dates::{self, no};
 use crate::engine;
 use crate::lessons;
@@ -29,6 +30,7 @@ pub enum Screen {
     Play,
     Result,
     Card,
+    Account,
 }
 
 /// How getting today's puzzle went.
@@ -118,6 +120,23 @@ impl Entry {
     fn shared(&self) -> bool { self.moves.as_ref().is_none_or(|m| m.id.is_none()) }
 }
 
+/// A run through a library lesson.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Run {
+    pub lesson: usize,
+    pub score: u8,
+    /// The same on every device, so an account keeps each run once.
+    pub key: String,
+}
+
+impl Run {
+    fn new(lesson: usize, score: u8) -> Run { Run { lesson, score, key: account::unique() } }
+    /// One from an account or a save, unless it's about a lesson this app doesn't have.
+    pub fn known(lesson: usize, score: u8, key: &str) -> Option<Run> {
+        (lesson < lessons::all().lessons.len() && score <= 100 && account::is_unique(key)).then(|| Run { lesson, score, key: key.to_owned() })
+    }
+}
+
 /// How well the player remembers an older puzzle.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct Recall {
@@ -154,12 +173,16 @@ pub struct Game {
     pub log: Vec<Entry>,
     /// Today's puzzle in progress.
     pub daily: Option<Moves>,
-    /// The lesson and score of each run through the library, oldest first.
-    pub runs: Vec<(usize, u8)>,
+    /// Oldest first.
+    pub runs: Vec<Run>,
     /// By the day of the puzzle.
     pub recall: BTreeMap<u32, Recall>,
     pub asked: Option<Asked>,
-    /// Older puzzles that still get a card and a recall question, the current one last.
+    /// Whose account this progress is in. It stays after a login has ended.
+    pub owner: Option<String>,
+    pub account: Account,
+    /// Puzzles that were played on another device, and older ones that still get a card and a recall question.
+    /// The current one is last.
     topping: Vec<u32>,
     /// The puzzle on screen: today's, a past one, or a practice run, which isn't saved.
     pub cur: Option<Play>,
@@ -301,6 +324,12 @@ impl Moves {
     pub fn ready(&self) -> bool { self.next_slot().is_none() }
 }
 
+/// The order of the tiles and the choices in a build puzzle. It's the same on every device.
+fn tiles(day: u32, id: Option<usize>) -> (Vec<u8>, Vec<u8>) {
+    let seed = id.map_or_else(|| (no(day) as u32).wrapping_mul(101), |id| (id as u32 * 101).wrapping_add(day));
+    (engine::shuffle(seed, 8), engine::shuffle(seed.wrapping_add(7), 4))
+}
+
 /// Whether these moves could have been made in this puzzle.
 fn fits(m: &Moves, p: &Puzzle) -> bool {
     let reply = |r: &Reply| {
@@ -325,13 +354,14 @@ impl Game {
     pub fn new(prefs: Prefs, clock: fn() -> u32, fetch: Box<dyn Fn(u32)>) -> Game {
         let saved = prefs.get::<String>(SAVE).and_then(|s| parse_owned(&s).ok());
         let (recall, asked) = saved.as_ref().map(read_recall).unwrap_or_default();
+        let owner = saved.as_ref().and_then(|v| Some(v.get("owner")?.as_str()?.to_owned()));
         let (log, daily, runs) = saved.map(|v| read_save(&v)).unwrap_or_default();
         let today = clock();
         let dir = prefs.path().and_then(|p| Some(p.parent()?.join("daily")));
         let played = log.iter().filter(|e: &&Entry| e.moves.as_ref().is_some_and(|m| m.id.is_none())).map(|e| e.day);
         let shelf = Shelf::open(dir, played.chain(daily.as_ref().map(|m| m.day)).chain(today..=today + AHEAD).collect::<BTreeSet<_>>());
         Game {
-            log, daily, runs, recall, asked, topping: vec![], cur: None, got: if shelf.get(today).is_some() { Got::Ready } else { Got::Loading },
+            log, daily, runs, recall, asked, owner, account: Account::default(), topping: vec![], cur: None, got: if shelf.get(today).is_some() { Got::Ready } else { Got::Loading },
             screen: Screen::Home, visit: 0, turn: 0, frame: 0, size: 0, month: 0, just: None, shared: None, copied: None,
             answers: false, prompt: false, card: None, from_history: false, motion: Motion::default(), calm: Cell::new(false),
             clock, fetch, opened: false, minutes: -1, shown_day: today, prefs, shelf,
@@ -353,7 +383,10 @@ impl Game {
 
     /// Runs now and then while the app is open: starts the first download, then keeps the time left and the day right.
     pub fn minute(&mut self, tx: &mut Tx) -> bool {
-        if !std::mem::replace(&mut self.opened, true) { self.open() }
+        if !std::mem::replace(&mut self.opened, true) {
+            self.open();
+            self.account.open();
+        }
         let left = dates::minutes_left();
         if left == self.minutes { return false }
         self.minutes = left;
@@ -381,9 +414,17 @@ impl Game {
     fn next_morning(&mut self, after: u32) {
         if after < self.today() + AHEAD { self.want(after + 1) } else { self.top_up() }
     }
-    /// Puzzles played before cards and recall questions existed get them now.
+    /// Results that just came from an account also need their puzzles.
+    pub fn stock_played(&mut self) {
+        // A download that's under way goes on to the next one by itself.
+        if self.topping.is_empty() && self.log.iter().any(|e| e.shared() && self.shelf.get(e.day).is_none()) { self.top_up() }
+    }
+    /// Puzzles played before cards and recall questions existed get them now, and ones played elsewhere are downloaded.
     fn top_up(&mut self) {
-        self.topping = self.log.iter().map(|e| e.day).filter(|day| self.shelf.get(*day).is_some_and(|p| matches!(p.kind, Kind::Case(..)) && p.recall.is_none())).collect();
+        self.topping = self.log.iter().filter(|e| match self.shelf.get(e.day) {
+            Some(p) => matches!(p.kind, Kind::Case(..)) && p.recall.is_none(),
+            None => e.shared(),
+        }).map(|e| e.day).collect();
         self.top_up_next();
     }
     fn top_up_next(&self) {
@@ -394,7 +435,10 @@ impl Game {
         if self.topping.last() == Some(&day) {
             self.topping.pop();
             match answer {
+                // One this app can't read shows only its score.
+                Answer::File(text) if self.shelf.get(day).is_none() => { let _ = self.shelf.put(day, &text); }
                 Answer::File(text) => self.shelf.top_up(day, &text),
+                Answer::Missing if self.shelf.get(day).is_none() => self.shelf.put_spare(day),
                 Answer::Missing => {}
                 Answer::Failed => self.topping.clear(),
             }
@@ -431,13 +475,14 @@ impl Game {
         let new = self.today() != self.shown_day;
         if new && matches!(self.screen, Screen::Home | Screen::Result | Screen::History | Screen::Card) { self.show(Screen::Home, 0) }
         if new || self.got == Got::Offline { self.open() }
+        self.account.came_back();
     }
 
     // Scores.
 
     pub fn next_id(&self) -> usize {
         let from = self.runs.len().saturating_sub(100);
-        let history: Vec<_> = self.runs[from..].iter().map(|(id, score)| [*id as u8, *score]).collect();
+        let history: Vec<_> = self.runs[from..].iter().map(|r| [r.lesson as u8, r.score]).collect();
         engine::pick(&history, lessons::all().lessons.len() as u32) as usize
     }
     fn days(&self) -> Vec<u32> {
@@ -448,7 +493,7 @@ impl Game {
     }
     pub fn streak(&self) -> u32 { engine::streak(&self.days(), self.today()) }
     pub fn best_streak(&self) -> u32 { engine::best_streak(&self.days()) }
-    pub fn best(&self, id: usize) -> Option<u8> { self.runs.iter().filter(|r| r.0 == id).map(|r| r.1).max() }
+    pub fn best(&self, id: usize) -> Option<u8> { self.runs.iter().filter(|r| r.lesson == id).map(|r| r.score).max() }
     /// The habits from finished puzzles, latest first.
     pub fn habits(&self) -> Vec<String> {
         let all = &lessons::all().lessons;
@@ -465,18 +510,34 @@ impl Game {
 
     // Saving.
 
-    fn save(&mut self) {
+    pub fn save(&mut self) {
         let log = self.log.iter().map(|e| object([
             ("day", Value::from(u64::from(e.day))), ("title", Value::from(e.title.as_str())), ("score", Value::from(e.score)),
             ("play", e.moves.as_ref().map_or(Value::Null, write_moves)),
         ])).collect();
-        let runs = self.runs.iter().map(|(id, score)| numbers(&[*id as u8, *score])).collect();
+        let runs = self.runs.iter().map(|r| Value::Array(vec![Value::from(r.lesson as u64), Value::from(r.score), Value::from(r.key.as_str())])).collect();
         let whole = |n: u32| Value::from(u64::from(n));
         let recall = self.recall.iter().map(|(day, r)| (day.to_string(), object([("on", whole(r.on)), ("right", whole(r.right)), ("ever", Value::from(r.ever))]))).collect();
         let asked = self.asked.map_or(Value::Null, |a| object([("on", whole(a.on)), ("day", whole(a.day)), ("pick", Value::from(a.pick))]));
-        let json = object([("log", Value::Array(log)), ("daily", self.daily.as_ref().map_or(Value::Null, write_moves)), ("runs", Value::Array(runs)), ("recall", Value::Object(recall)), ("asked", asked)]);
+        let json = object([("log", Value::Array(log)), ("daily", self.daily.as_ref().map_or(Value::Null, write_moves)), ("runs", Value::Array(runs)), ("recall", Value::Object(recall)), ("asked", asked),
+            ("owner", self.owner.as_deref().map_or(Value::Null, Value::from))]);
         // A failed save shows on the home screen. The game goes on.
         let _ = self.prefs.set(SAVE, &json.to_string());
+    }
+    /// Forgets everything that was played.
+    pub fn clear(&mut self) {
+        (self.log, self.daily, self.runs, self.recall, self.asked, self.owner) = (vec![], None, vec![], BTreeMap::new(), None, None);
+    }
+    /// The login on this phone is over, and everything is in the account.
+    pub fn logged_out(&mut self) {
+        self.clear();
+        self.save();
+        self.home();
+    }
+    /// The account is gone, and what's on this phone is only here now.
+    pub fn disown(&mut self) {
+        self.owner = None;
+        self.save();
     }
     /// Keeps today's puzzle after a move. Practice stays in memory.
     fn keep(&mut self) {
@@ -510,6 +571,10 @@ impl Game {
         self.from_history = false;
         self.show(Screen::History, if back { -1 } else { 1 });
     }
+    pub fn open_account(&mut self) {
+        self.account.visit();
+        self.show(Screen::Account, 1);
+    }
     /// Whether the calendar can go back a month, and on a month.
     pub fn months(&self) -> (bool, bool) {
         (dates::month_start(self.month) > dates::FIRST, dates::month_start(self.month + 1) <= self.today())
@@ -522,10 +587,8 @@ impl Game {
     fn deal(day: u32, id: Option<usize>, p: &Puzzle) -> Moves {
         let mut m = Moves { id, day, ..Moves::default() };
         if matches!(p.kind, Kind::Build(_)) {
-            let seed = id.map_or_else(|| (no(day) as u32).wrapping_mul(101), |id| (id as u32 * 101).wrapping_add(day));
             m.next = Some(0);
-            m.bank = engine::shuffle(seed, 8);
-            m.opts = engine::shuffle(seed.wrapping_add(7), 4);
+            (m.bank, m.opts) = tiles(day, id);
         } else {
             m.hunt = Some(vec![]);
         }
@@ -724,6 +787,7 @@ impl Game {
         self.asked = Some(Asked { on: today, day, pick: option });
         self.recall.insert(day, Recall { on: today, right: if right { was.right.saturating_add(1) } else { 0 }, ever: right || was.ever });
         self.save();
+        self.account.sync();
         self.just = Some(if right { Just::Right(option) } else { Just::Wrong(option) });
         Some(right)
     }
@@ -762,16 +826,20 @@ A habit I’m building: {}", p.topic, p.cue, p.tip))
         }
         let score = c.score() as u8;
         if c.practice {
-            if !std::mem::replace(&mut c.done, true) && let Some(id) = c.m.id { self.runs.push((id, score)) }
+            if !std::mem::replace(&mut c.done, true) && let Some(id) = c.m.id { self.runs.push(Run::new(id, score)) }
         } else {
             let c = c.clone();
-            if self.entry(c.m.day).is_none() {
+            if self.entry(c.m.day).is_some() {
+                // Another device finished it first, so that's the result that counts.
+                self.cur = self.past(c.m.day).or(Some(c.clone()));
+            } else {
                 self.log.push(Entry { day: c.m.day, score, title: c.p.title.clone(), moves: Some(c.m.clone()) });
                 self.log.sort_by_key(|e| e.day);
             }
             self.daily = self.daily.take().filter(|m| m.day != c.m.day);
         }
         self.save();
+        self.account.sync();
         self.from_history = false;
         self.show(Screen::Result, 1);
     }
@@ -850,10 +918,11 @@ pub fn commas(n: u64) -> String {
 
 // The save. It's one JSON text, read with care: a damaged part is skipped, so it can't take the rest with it.
 
-fn object<const N: usize>(entries: [(&str, Value); N]) -> Value {
+pub fn object<const N: usize>(entries: [(&str, Value); N]) -> Value {
     Value::Object(entries.into_iter().map(|(k, v)| (k.to_owned(), v)).collect())
 }
 fn numbers(list: &[u8]) -> Value { Value::Array(list.iter().map(|n| Value::from(*n)).collect()) }
+fn lists<T: AsRef<[u8]>>(all: &[T]) -> Value { Value::Array(all.iter().map(|l| numbers(l.as_ref())).collect()) }
 fn maybe(list: &[Option<u8>]) -> Value { Value::Array(list.iter().map(|n| n.map_or(Value::Null, Value::from)).collect()) }
 
 fn write_moves(m: &Moves) -> Value {
@@ -864,14 +933,14 @@ fn write_moves(m: &Moves) -> Value {
         ("cost", numbers(&m.cost)),
         ("slots", maybe(&m.slots)),
         ("next", m.next.map_or(Value::Null, |n| Value::from(n as u64))),
-        ("tries", Value::Array(m.tries.iter().map(|t| numbers(t)).collect())),
+        ("tries", lists(&m.tries)),
         ("steer", numbers(&m.steer)),
         ("bank", numbers(&m.bank)),
         ("opts", numbers(&m.opts)),
         ("find", numbers(&m.find)),
-        ("hands", Value::Array(m.hands.iter().map(|t| numbers(t)).collect())),
+        ("hands", lists(&m.hands)),
         ("held", numbers(&m.held)),
-        ("sends", Value::Array(m.sends.iter().map(|t| numbers(t)).collect())),
+        ("sends", lists(&m.sends)),
         ("pick", maybe(&m.pick)),
         ("verdict", m.verdict.map_or(Value::Null, Value::from)),
         ("hunt", m.hunt.as_ref().map_or(Value::Null, |h| numbers(h))),
@@ -932,7 +1001,42 @@ fn read_recall(v: &Value) -> (BTreeMap<u32, Recall>, Option<Asked>) {
     (recall, asked)
 }
 
-type Saved = (Vec<Entry>, Option<Moves>, Vec<(usize, u8)>);
+/// An account keeps a result the way the website saves it, which leaves out what only matters while playing.
+impl Entry {
+    pub fn shared_data(&self) -> Value {
+        let mut data = vec![("title".to_owned(), Value::from(self.title.as_str()))];
+        let Some(m) = &self.moves else { return Value::Object(data) };
+        let mut play = vec![("stage", Value::from(m.stage as u64)), ("cost", numbers(&m.cost))];
+        if m.bank.is_empty() {
+            if m.find.is_empty() { play.push(("hands", lists(&m.hands))) } else { play.push(("find", numbers(&m.find))) }
+            play.extend([("sends", lists(&m.sends)), ("verdict", m.verdict.map_or(Value::Null, Value::from))]);
+            play.extend(m.hunt.as_ref().map(|h| ("hunt", numbers(h))));
+        } else {
+            play.extend([("tries", lists(&m.tries)), ("steer", numbers(&m.steer))]);
+        }
+        let play = play.into_iter().map(|(k, v)| (k.to_owned(), v));
+        // Library lessons from before the shared puzzles have their moves next to the title.
+        if let Some(id) = m.id { data.push(("id".to_owned(), Value::from(id as u64))); data.extend(play) } else { data.push(("play".to_owned(), Value::Object(play.collect()))) }
+        Value::Object(data)
+    }
+    pub fn from_account(day: u32, score: u8, data: &Value) -> Entry {
+        let moves = || {
+            let mut v = data.get("play").unwrap_or(data).clone();
+            let fields = v.as_object_mut()?;
+            fields.retain(|(k, _)| k != "day");
+            fields.push(("day".to_owned(), Value::from(u64::from(day))));
+            let mut m = read_moves(&v)?;
+            // The tiles aren't saved, but every device deals them the same way.
+            if !m.tries.is_empty() && m.bank.is_empty() {
+                (m.bank, m.opts) = tiles(day, m.id);
+            }
+            Some(m)
+        };
+        Entry { day, score, title: data.get("title").and_then(Value::as_str).unwrap_or_default().to_owned(), moves: moves() }
+    }
+}
+
+type Saved = (Vec<Entry>, Option<Moves>, Vec<Run>);
 
 fn read_save(v: &Value) -> Saved {
     let list = |key: &str| v.get(key).and_then(Value::as_array).unwrap_or_default();
@@ -946,10 +1050,12 @@ fn read_save(v: &Value) -> Saved {
         moves: read_moves(if old { e } else { e.get("play")? }),
     })).collect();
     log.sort_by_key(|e| e.day);
-    let runs = if old { log.iter().filter_map(|e| Some((e.moves.as_ref()?.id?, e.score))).collect() } else {
+    let runs = if old { log.iter().filter_map(|e| Some(Run::new(e.moves.as_ref()?.id?, e.score))).collect() } else {
         list("runs").iter().filter_map(|r| {
             let id = r.index(0)?.as_u64().filter(|id| (*id as usize) < lessons::all().lessons.len())?;
-            Some((id as usize, score(r.index(1)?)?))
+            let score = score(r.index(1)?)?;
+            // Runs from before there were accounts have no key.
+            Some(r.index(2).and_then(Value::as_str).and_then(|key| Run::known(id as usize, score, key)).unwrap_or_else(|| Run::new(id as usize, score)))
         }).collect()
     };
     let daily = if old { None } else { v.get("daily").and_then(read_moves) };

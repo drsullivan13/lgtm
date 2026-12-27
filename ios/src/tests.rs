@@ -1,5 +1,7 @@
 //! Plays the real screens with pointer events, with nothing drawn, nothing downloaded and nothing saved outside the test.
 
+mod account;
+
 use crate::dates::{FIRST, iso};
 use crate::game::{Asked, Game, Got, Just, Recall, Screen, commas, verdict};
 use crate::lessons;

@@ -1,5 +1,6 @@
 //! The screens. `app/app.js` and `app/style.css` are the reference for wording, colors and sizes.
 
+mod account;
 mod pages;
 mod result;
 mod rounds;
@@ -54,6 +55,12 @@ pub enum Act {
     Recall(u8),
     /// The page to read next.
     Deeper,
+    Account,
+    LogIn(crate::account::Provider),
+    LogOut,
+    /// Deletes the account, on the second tap.
+    Remove,
+    Privacy,
 }
 
 const AGENTS: [(&str, &str); 2] = [("Claude", "https://claude.ai/new?q="), ("ChatGPT", "https://chatgpt.com/?q=")];
@@ -172,6 +179,14 @@ pub fn act(s: &mut Game, act: Act, tx: &mut Tx) {
             let link = if s.screen == Screen::Card { s.card.as_ref().and_then(|x| x.card().more.as_ref()) } else { s.cur.as_ref().and_then(|c| c.p.more.as_ref()) };
             if let Some(link) = link { visit(&link.url, tx) }
         }
+        Act::Account => s.open_account(),
+        Act::LogIn(with) => s.account.log_in(with),
+        Act::LogOut => s.account.log_out(),
+        Act::Remove => {
+            s.account.remove();
+            if !s.account.busy { say(tx, "Tap again to delete it for good.") }
+        }
+        Act::Privacy => visit(&format!("{}privacy.html", crate::net::SITE), tx),
         Act::Copy(prompt) => if let Some(t) = if prompt { s.prompt_text() } else { s.share_text() } {
             tx.copy(t);
             s.copied = Some(prompt);
@@ -365,6 +380,7 @@ pub fn view(s: &Game, cx: &mut Cx<Game>) -> El {
         (Some(c), Screen::Play) => rounds::round(s, c, &k),
         (Some(c), Screen::Result) => result::result(s, c, &k),
         (_, Screen::History) => pages::history(s, &k),
+        (_, Screen::Account) => account::account(s, &k),
         (_, Screen::Card) if s.card.is_some() => pages::card(s, &k),
         _ => pages::home(s, &k),
     };

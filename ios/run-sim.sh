@@ -16,6 +16,6 @@ ICON=../app/icons/icon-1024.png
 # Rune's own bundling script, from the revision that Cargo.toml pins.
 RUNE=$(cargo metadata --format-version 1 | python3 -I -c 'import json,sys; print(next(p["manifest_path"] for p in json.load(sys.stdin)["packages"] if p["name"]=="rune").rsplit("/crates/",1)[0])')
 "$RUNE/scripts/ios-app" --manifest-path "$PWD/Cargo.toml" --package lgtm --binary "$PWD/$BIN" --target sim \
-  --name "$NAME" --display-name "$NAME" --bundle-id "$ID" --icon "$PWD/$ICON" --out "$PWD/target/app"
+  --name "$NAME" --display-name "$NAME" --bundle-id "$ID" --icon "$PWD/$ICON" --entitlements "$PWD/LGTM.entitlements" --out "$PWD/target/app"
 xcrun simctl install "$SIM" "target/app/$NAME.app"
 xcrun simctl launch --terminate-running-process "$SIM" "$ID"

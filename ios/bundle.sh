@@ -2,6 +2,7 @@
 # Builds the optimized app and bundles it, unsigned for a device, in target/release-app/<sim|device>/LGTM.app.
 #   ios/bundle.sh <sim|device> [bundle id] [build number]
 # FEATURES=timing makes a build for time-launch.py.
+# Whoever signs it has to add LGTM.entitlements, and use a profile with Sign in with Apple.
 # Needs what run-sim.sh needs, and the aarch64-apple-ios Rust target for a device.
 set -eu
 cd "$(dirname "$0")"

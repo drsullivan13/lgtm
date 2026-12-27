@@ -1,10 +1,11 @@
-// Downloads one small file. Nothing about the player is sent, and nothing is kept: no cookies, no cache.
+// Asks a server for something small. Nothing is kept: no cookies, no cache.
 #import <Foundation/Foundation.h>
 
 typedef void (*lgtm_done)(void *context, long status, const void *bytes, unsigned long length);
 
 // Calls `done` once, on another thread. The status is 0 if there was no answer.
-void lgtm_get(const char *url, void *context, lgtm_done done) {
+// `headers` has `count` names, each followed by its value.
+void lgtm_call(const char *method, const char *url, const char *const *headers, int count, const char *body, void *context, lgtm_done done) {
   @autoreleasepool {
     static NSURLSession *session;
     static dispatch_once_t once;
@@ -18,9 +19,13 @@ void lgtm_get(const char *url, void *context, lgtm_done done) {
       c.timeoutIntervalForResource = 30;
       session = [NSURLSession sessionWithConfiguration:c];
     });
-    NSURL *from = [NSURL URLWithString:@(url)];
-    if (!from) { done(context, 0, NULL, 0); return; }
-    [[session dataTaskWithURL:from completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
+    NSURL *to = [NSURL URLWithString:@(url)];
+    if (!to) { done(context, 0, NULL, 0); return; }
+    NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:to];
+    request.HTTPMethod = @(method);
+    for (int i = 0; i < count; i++) [request setValue:@(headers[2 * i + 1]) forHTTPHeaderField:@(headers[2 * i])];
+    if (body) request.HTTPBody = [@(body) dataUsingEncoding:NSUTF8StringEncoding];
+    [[session dataTaskWithRequest:request completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
       BOOL ok = !error && [response isKindOfClass:NSHTTPURLResponse.class];
       done(context, ok ? ((NSHTTPURLResponse *)response).statusCode : 0, data.bytes, data.length);
     }] resume];

@@ -96,8 +96,7 @@ pub fn home(s: &Game, k: &Look) -> El {
         .child(k.title("Working with your agent", 24.0))
         .child(k.soft(if tips.is_empty() { "Each puzzle you finish adds one habit here." } else { "One habit from each puzzle you finish." }).mt(4.0).mb(14.0))
         .children(tips.into_iter().map(|t| el().py(12.0).border_sides([1.0, 0.0, 0.0, 0.0], k.line).child(k.body(t).grow(1.0).min_w(0.0))));
-    let saved = if s.saved_ok() { "Your scores are saved on this device only." } else { "Your scores couldn’t be saved on this device." };
-    let foot = k.sides(col()).pt(28.0).pb(28.0 + k.safe[2]).child(k.words(saved, 15.0, 400.0, 1.5).color(k.soft));
+    let foot = k.sides(col()).pt(28.0).pb(28.0 + k.safe[2]).child(account::where_saved(s, k));
     // The strip keeps the clock and battery on yellow while the page scrolls.
     screen(el().h(k.safe[0]).fill(k.sun), col().child(hero).children(week).children(cards).child(library).child(habits).child(foot), None)
 }
@@ -181,6 +180,8 @@ pub fn history(s: &Game, k: &Look) -> El {
     let body = page(k).child(k.ask(title)).child(stats).child(calendar)
         .child(k.title("Your scores", 24.0)).child(spread)
         .child(k.soft("Tap a day to see your result and the answers. Each puzzle can be played once, on its own day."))
+        .children(account::keep_it(s, k))
+        .child(account::where_saved(s, k))
         .pb(24.0 + k.safe[2]);
     screen(bar(k, "History", None), body, None)
 }

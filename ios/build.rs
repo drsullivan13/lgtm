@@ -1,12 +1,14 @@
-//! Compiles the Blood engine and `net.m` for the target that Cargo is building and links them.
+//! Compiles the Blood engine and the Objective-C files for the target that Cargo is building and links them.
 use std::{env, path::PathBuf, process::Command};
+
+const OBJC: [&str; 2] = ["net", "account"];
 
 fn main() {
     let engine = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap()).join("../engine");
     for file in ["main.blood", "race.blood", "package.blood"] {
         println!("cargo:rerun-if-changed={}", engine.join(file).display());
     }
-    println!("cargo:rerun-if-changed=src/net.m");
+    for file in OBJC { println!("cargo:rerun-if-changed=src/{file}.m") }
     println!("cargo:rerun-if-env-changed=BLOOD");
 
     let blood = env::var("BLOOD")
@@ -33,14 +35,17 @@ fn main() {
     println!("cargo:rustc-link-search=native={}", out.display());
     println!("cargo:rustc-link-lib=static=fl_engine");
 
-    let object = out.join("net.o");
     let run = |tool: &mut Command| assert!(tool.status().is_ok_and(|s| s.success()), "{tool:?} failed");
-    run(Command::new("xcrun").args(["--sdk", sdk, "clang", "-target", clang, "-fobjc-arc", "-Wall", "-Werror", "-Os", "-c", "src/net.m", "-o"]).arg(&object));
     let library = out.join("libnet.a");
     let _ = std::fs::remove_file(&library);
-    run(Command::new("xcrun").args(["ar", "rcs"]).arg(&library).arg(&object));
+    for file in OBJC {
+        let object = out.join(format!("{file}.o"));
+        run(Command::new("xcrun").args(["--sdk", sdk, "clang", "-target", clang, "-fobjc-arc", "-Wall", "-Werror", "-Os", "-c"]).arg(format!("src/{file}.m")).arg("-o").arg(&object));
+        run(Command::new("xcrun").args(["ar", "rcs"]).arg(&library).arg(&object));
+    }
     println!("cargo:rustc-link-lib=static=net");
     println!("cargo:rustc-link-lib=framework=Foundation");
+    if sdk != "macosx" { println!("cargo:rustc-link-lib=framework=UIKit") }
     // Leave out frameworks that nothing refers to, which with `NO_PHOTO_PICKER` in main.rs includes PhotosUI.
     println!("cargo:rustc-link-arg-bins=-Wl,-dead_strip_dylibs");
 }
