@@ -1,6 +1,7 @@
 """Read Roman numerals from right to left"""
 P = dict(
   topic='Parsing', title='Louis the what?', hook='XIV on the statue. Quick, which king is that?',
+  takeaway=dict(say='Choose the direction that makes the next step obvious.', why='From the left, you have to look ahead. From the right, you already know what you need. If your code is full of special cases for the next item, try reading from the other end.', where='Parsers, reading dates and numbers, planning back from a deadline, and tracing errors.'), more=['F# for fun and profit: Choosing properties to test', 'https://fsharpforfunandprofit.com/posts/property-based-testing-2/'],
   idea=['Roman numerals add up, except when a smaller letter stands in front of a bigger one. Then you take it away: IX is 10 minus 1. Reading from the left, you’d have to peek at the next letter each time.',
         'Read from the right, and the next letter is one you’ve already seen. If this one is smaller than the last, take it away. If not, add it. Remembering one letter is enough.'],
   cue='what an item means depends on the one after it',

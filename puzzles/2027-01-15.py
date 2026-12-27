@@ -1,5 +1,6 @@
 """Smallest speed that finishes in time"""
 P = dict(kind='case', topic='Binary search', title='Done by sunrise', hook='The backups start at midnight. So does the worrying.', system=True,
+  takeaway=dict(say='If checking is easy, you can search for the answer.', why='There’s no neat formula for the lowest speed, but testing one speed is simple. Separate “is this enough?” from “which one is best?”, and you can write, test and trust each part on its own.', where='Choosing server sizes, load tests, image quality settings, and prices or limits.'),
   idea=['There’s no list here, but you can still halve. You want the lowest speed that finishes the backups in time. Pick a speed and check it: too slow, or fast enough?',
         'If a speed is enough, every higher one is too. If it’s too slow, so is every lower one. That gives you no, no, no, yes, yes, yes, and you want the first yes.'],
   cue='you want the smallest number that’s enough, and checking one is easy',

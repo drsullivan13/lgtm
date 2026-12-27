@@ -1,5 +1,6 @@
 """The two items that come closest to a total"""
 P = dict(kind='case', topic='Two pointers', title='Spend the gift card', hook='Forty dollars, two items, and nothing left behind.',
+  takeaway=dict(say='Use what you already know about the data.', why='The prices were sorted, and the slow code ignored it. Order is a promise that lets you rule out many options with one look. Before you add a cache or a server, ask what’s already true about the input.', where='Indexes, sorted feeds, IDs that go up with time, and data that arrives in order.'),
   idea=['Put one finger on the cheapest item and one on the priciest. Too much money? The pricey one has to go, because even the cheapest partner was too much for it.',
         'Still room on the card? Then the cheap one is done: it already had the best partner that’s left. Every look rules out one item for good, so n items take n looks.'],
   cue='the list is sorted and you want two things that fit together',

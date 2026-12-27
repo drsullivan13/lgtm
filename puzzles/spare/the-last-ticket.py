@@ -1,6 +1,7 @@
 """One seat, fifty buyers"""
 P = dict(kind='review',
   topic='Concurrency', title='The last ticket', hook='One seat left. Fifty thumbs on the button.',
+  takeaway=dict(say='Between checking and acting, the world can change.', why='The seat was free when you looked, and gone when you saved. When many people share something, check and change it in one step, and let the database be the referee.', where='Tickets, stock, usernames, bank balances, coupons, and two people editing one page.'),
   idea=['Code reads top to bottom, but real life doesn’t. Between the line that checks and the line that saves, someone else can run the very same code.',
         'The cure is to check and change in a single step that the database does for you. Either you got the seat or you didn’t. There’s no gap to fall into.'],
   cue='two people can do the same thing at the same moment',

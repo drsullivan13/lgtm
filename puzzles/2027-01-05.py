@@ -1,5 +1,6 @@
 """The biggest area between two poles"""
 P = dict(kind='case', topic='Two pointers', title='The outdoor movie', hook='Forty poles, one bedsheet, and it’s getting dark.',
+  takeaway=dict(say='Find the bottleneck. Improving anything else does nothing.', why='The sheet hangs from the shorter pole, so a taller partner can’t help. Systems work the same way: the slowest part sets the limit, and work on the other parts is wasted until that one changes.', where='Slow pages, build times, networks, teams that wait for one review, and factories.'),
   idea=['Yesterday the list was sorted, so you knew which finger to move. Today it isn’t, but you can still rule things out. Start with the widest pair of poles. From there it only gets narrower.',
         'The sheet hangs from the shorter pole. Keep that pole and move the other one, and the sheet gets narrower but never taller. So the shorter pole has seen its best. Let it go.'],
   cue='the worse of two ends decides the result',

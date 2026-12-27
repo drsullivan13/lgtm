@@ -1,6 +1,7 @@
 """Merge the meetings"""
 P = dict(
   topic='Intervals', title='Merge the meetings', hook='Turn a messy calendar into clean blocks.',
+  takeaway=dict(say='Put things in order first, and hard questions get local.', why='Unsorted, any meeting could overlap any other. Sorted, only the neighbor matters. A little work up front can turn “compare with everything” into “compare with the last one”.', where='Calendars, joins in databases, finding duplicates, and merging changes from two people.'),
   idea=['Sort the meetings by start time and each one can only overlap the block you’re building right now. You never have to look further back.',
         'If the next meeting starts before the block ends, stretch the block. If it starts later, begin a new one. Watch for a short meeting inside a long one: it must not pull the end back.'],
   cue='ranges can overlap and you want the combined result',

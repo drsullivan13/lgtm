@@ -1,5 +1,6 @@
 """Water between walls"""
 P = dict(kind='case', topic='Two pointers', title='After the storm', hook='The skate park is closed. Something about puddles.',
+  takeaway=dict(say='You can often decide before you know everything.', why='You never needed both walls, only to know that the other side is high enough. A bound can be as good as the exact value, and much cheaper. Ask what’s the least you need to know to be sure.', where='Search that stops early, fraud checks, query planners, and health checks that fail fast.'),
   idea=['How deep is the water at one spot? Find the highest wall to its left and the highest to its right. The water reaches the lower of the two. The floor takes up the rest.',
         'You don’t need to know both walls. Close in from the two ends. If the left end is lower than the right one, something on the right is high enough, whatever is in between. So the highest on the left decides.'],
   cue='each spot depends on the best thing on both sides',

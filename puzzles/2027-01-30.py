@@ -1,5 +1,6 @@
 """Largest rectangle in a skyline"""
 P = dict(kind='case', topic='Stacks and queues', title='Room for a billboard', hook='The client wants it big. The skyline has opinions.',
+  takeaway=dict(say='A trick only works while its reason does.', why='Closing in from both ends worked when only two poles counted. Here, every building counts, so it fails. Remember why something worked, not only that it did. Then you’ll notice when it doesn’t apply.', where='Copied code, best practices from bigger companies, and settings from an old project.'),
   idea=['Buildings stand side by side, and you want the biggest rectangle that fits on their walls. Each building asks: how far can a poster as high as me stretch? Until something lower gets in the way.',
         'Go from left to right, and keep the heights that are still open on a stack. A lower building closes the higher ones. And here’s the trick: it can start where they started, because they’re all at least as high as it is.'],
   cue='each item stretches until something smaller stops it',

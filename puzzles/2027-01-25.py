@@ -1,5 +1,6 @@
 """Undo with a stack of small changes"""
 P = dict(kind='case', topic='Stacks and queues', title='Undo, undo, undo', hook='One wrong line. Then another. Then the app was gone.',
+  takeaway=dict(say='Store the change, not the whole thing.', why='A drawing is big, and one stroke is small. If you save each change and what was there before, you can go back to any point for a fraction of the memory. You also get a history for free.', where='Version control, bank ledgers, database logs, shared documents and backups.'),
   idea=['Undo takes back the newest change first, then the one before. Last in, first out: that’s a stack. Every change goes on top, and undo takes the top one off.',
         'What goes on the stack matters as much. You don’t need the whole drawing from before each step. The part that changed is enough: where it was, and what was there.'],
   cue='the newest thing has to be dealt with first',

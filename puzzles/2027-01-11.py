@@ -1,5 +1,6 @@
 """First item on or after a value"""
 P = dict(kind='case', topic='Binary search', title='The day you were born', hook='Your thumb hurts, and the archive is only back to 2011.',
+  takeaway=dict(say='Ask questions that rule out half of what’s left.', why='Twenty good questions can search a million pages. This isn’t only for lists: each time you debug, pick the check that splits the possible causes in two, not the one that’s easiest to run.', where='Finding the commit that broke something, narrowing down outages, and database indexes.'),
   idea=['The front pages are sorted by date, so a look at the middle one tells you about half of them. If it’s too early, so is everything before it. Throw that half out and look at the middle of the rest.',
         'You want the first page on or after a date. So when the middle one is late enough, don’t throw it out: it could be the first. Keep it, and drop only what’s after it.'],
   cue='the list is sorted and you want the first one that’s enough',

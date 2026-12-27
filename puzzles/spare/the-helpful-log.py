@@ -1,6 +1,7 @@
 """Passwords in the log"""
 P = dict(kind='review',
   topic='Security', title='The helpful log', hook='It writes down everything. Everything.',
+  takeaway=dict(say='Collect only what you’re ready to lose.', why='Data you never stored can’t leak. Each copy of a secret, in a log, a backup or an error report, is one more place to protect. Choose what goes in on purpose, and don’t dump everything to be safe.', where='Logs, analytics, error reports, support tickets, and prompts that you send to an AI.'),
   idea=['Logs feel private, but they get copied to other tools, kept for months and read by lots of people. Treat a log line like a postcard.',
         'Agents love to log a whole object, because it helps with debugging. The question for you is what’s inside it, today and after someone adds a field.'],
   cue='data leaves the place where it’s protected',

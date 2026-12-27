@@ -1,6 +1,7 @@
 """Majority vote with one counter"""
 P = dict(
   topic='One pass', title='Landslide', hook='Count an election with one name and one number.',
+  takeaway=dict(say='A clever shortcut comes with a condition. Write it down.', why='One name and one number are enough, but only if someone has more than half. The code can’t tell you when that’s not true. Put the condition in a comment, a check or a test, where the next person will see it.', where='Unique names, sorted input, “never empty” lists, and one writer at a time.'), more=['J Moore: A linear time majority vote algorithm', 'https://www.cs.utexas.edu/~moore/best-ideas/mjrty/'],
   idea=['Someone won more than half of the votes. To find out who, you don’t need a tally for everyone. Let the votes cancel out: one for A and one for B, and both are gone.',
         'Keep one name and its lead. A vote for the name adds one, any other takes one away. At zero, the next vote picks a new name. The winner has more votes than everyone else together, so they can’t be canceled out.'],
   cue='one value makes up more than half of a list',

@@ -1,6 +1,7 @@
 """The bouncer"""
 P = dict(
   topic='System design', title='Rate limiter', hook='Let bursts in, keep floods out.', system=True,
+  takeaway=dict(say='Protect the system from its best customers.', why='A limit isn’t only for attackers. One busy script can use up what everyone else needs. A fair limit allows short bursts, keeps the average steady, and tells people when they can try again.', where='Public APIs, login pages, sending email, background jobs and shared databases.'),
   idea=['Give each user a bucket of tokens. A request spends one, and the bucket refills at a steady rate. A quiet user can burst, and a noisy one gets slowed down.',
         'You don’t need a timer to refill it. Store the count and the time of the last request, then work out the refill when the next request arrives. Never fill past the limit.'],
   cue='you need to cap how fast something happens, but short bursts are fine',

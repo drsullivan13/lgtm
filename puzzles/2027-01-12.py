@@ -1,5 +1,6 @@
 """Where a rotated list starts"""
 P = dict(kind='case', topic='Binary search', title='The log that ate its tail', hook='It starts on Thursday, ends on Thursday, and skips nothing.',
+  takeaway=dict(say='Find the part that’s still in order.', why='The log looked unsorted, but only one spot was off. Data is rarely perfect or a complete mess. Work out exactly what is still guaranteed, and build on that and not on what usually holds.', where='Log files that wrap around, data that’s almost sorted, and events that arrive a bit late.'),
   idea=['To save space, a recorder writes over its oldest lines. So the list is sorted, except for one spot where the newest line is followed by the oldest. You can still halve it.',
         'Compare the middle with the last line. If the middle is newer, the jump is after it, so the oldest line is too. If it’s older, everything from there to the end is in order, and the oldest is there or before.'],
   cue='a list is sorted, except that it starts somewhere in the middle',

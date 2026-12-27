@@ -1,5 +1,6 @@
 """Count what happened in the last minute"""
 P = dict(kind='case', more=['Cloudflare: How we built rate limiting', 'https://blog.cloudflare.com/counting-things-a-lot-of-different-things/'], topic='Sliding window', title='The last 60 seconds', hook='Restart it, and it’s fine. Until lunch.', system=True,
+  takeaway=dict(say='Everything you store needs a plan for leaving.', why='Memory that only grows works in every demo and fails in production. For each thing you keep, decide when it stops being useful, and let it go right there. That’s part of the design, not a cleanup for later.', where='Sessions, logs, caches, queues, event listeners and login limits.'),
   idea=['A window doesn’t need a list that’s finished. It can slide along something that never ends, like time. “The last 60 seconds” is a window whose end is always now.',
         'New things arrive at the back and old ones expire at the front, always in order. That’s a queue. Let the old ones go, and what’s left is your answer.'],
   cue='you count recent things: logins, requests, errors',

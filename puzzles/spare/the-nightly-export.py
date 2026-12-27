@@ -1,6 +1,7 @@
 """The export that eats all the memory"""
 P = dict(kind='review',
   topic='Memory', title='The nightly export', hook='Works on 500 rows. Tonight there are 8 million.',
+  takeaway=dict(say='Let data flow through. Don’t collect it first.', why='If each row can be handled alone, there’s no need to hold them all. A program that streams uses the same memory on its worst day as on its first. It also shows results sooner.', where='Exports, video, file uploads, log processing, and answers that appear word by word.'),
   idea=['You can move a lake through a garden hose. You don’t need a bucket the size of the lake. Code that handles one row at a time uses the same memory for ten rows or ten million.',
         'A stream hands you rows as you ask for them. It can only be read once, and some innocent-looking code will quietly fill the bucket.'],
   cue='the data could be bigger than the machine’s memory',

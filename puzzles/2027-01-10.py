@@ -1,6 +1,7 @@
 """Find a loop with two speeds"""
 P = dict(
   topic='Linked lists', title='Going in circles', hook='A treasure hunt where clue 9 says “go to clue 4”.',
+  takeaway=dict(say='Plan for the loop that never ends.', why='Anything that follows links can end up where it started: folders, managers, redirects. It passes every test with clean data and hangs on the first bad record. Detect it, or set a limit on the steps.', where='Redirects, org charts, imports between files, spreadsheets, and agents that call each other.'), more=['cp-algorithms: The tortoise and the hare', 'https://cp-algorithms.com/others/tortoise_and_hare.html'],
   idea=['Send two people along the chain. One takes one step at a time, the other takes two. If the chain ends, the fast one finds the end.',
         'If it loops, the fast one never gets out. It comes up behind the slow one and gets one step closer each time, so it can’t jump past. When they meet, you’ve found a loop, and you never wrote down a single clue.'],
   cue='you follow links and need to know if they ever end',

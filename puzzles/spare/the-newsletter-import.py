@@ -1,6 +1,7 @@
 """A list where a set should be"""
 P = dict(kind='review',
   topic='Lookups', title='The newsletter import', hook='Fine for a hundred names. Not for a million.',
+  takeaway=dict(say='One innocent line can hide a loop.', why='Looking something up in a list seems like one step, but the computer walks through all of it. Learn what your everyday tools cost. Most slow code is made of lines that look harmless.', where='Searching lists, joining text in a loop, sorting inside a loop, and copying objects.'),
   idea=['Asking “is this in the list?” sounds like one step. For a list, it means walking past every item until you find it or run out.',
         'A set works like a coat check: hand over the ticket and go straight to the right hook. The question costs the same with ten coats or ten million.'],
   cue='a loop keeps asking whether it has seen something',

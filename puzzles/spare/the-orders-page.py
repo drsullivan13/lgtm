@@ -1,6 +1,7 @@
 """One database call per order"""
 P = dict(kind='review',
   topic='Databases', title='The orders page', hook='It loads instantly. With three orders.',
+  takeaway=dict(say='Count the trips, not the lines.', why='The code was short and the page was slow, because each line in the loop went to the database. Anything that leaves the program is thousands of times slower than what stays. Ask once, for everything.', where='Database queries, calls to other services, reading files, and apps on slow phones.'),
   idea=['A trip to the database costs far more than anything the code does with the answer. So when a page feels slow, count the trips before you read the logic.',
         'The classic trap is a trip inside a loop. With three test rows nobody notices. With real customers, the trips grow with the data.'],
   cue='code talks to something over a network',
