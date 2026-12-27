@@ -39,7 +39,8 @@ impl Phone {
         let fetch = Box::new(|day| ASKED.with_borrow_mut(|a| a.push(day)));
         let prefs = Rc::new(RefCell::new(Some(prefs)));
         let mut rt = crate::app().init(move || Game::new(prefs.take().expect("one phone"), clock, fetch)).headless_runtime(size, Env::new(true, 3.0));
-        rt.set_safe_area([62.0, 0.0, 34.0, 0.0]);
+        // iPhones with a home button have a small status bar and nothing at the bottom.
+        rt.set_safe_area(if size.1 < 700.0 { [20.0, 0.0, 0.0, 0.0] } else { [62.0, 0.0, 34.0, 0.0] });
         rt.frame(0.0);
         Phone { rt }
     }
@@ -324,7 +325,7 @@ fn a_streak_history_and_past_results() {
     }
     assert_eq!((p.rt.state.streak(), p.rt.state.best_streak()), (3, 3));
     p.sees("3 days in a row");
-    p.sees("Your last seven days");
+    p.sees("3 puzzles played");
     p.tap("history");
     p.sees("3 puzzles played");
     p.sees("December 2026");
@@ -351,6 +352,14 @@ fn a_streak_history_and_past_results() {
 fn practice_counts_for_the_library_only() {
     let path = store("practice");
     let mut p = Phone::new(Prefs::at(&path));
+    p.tap("library");
+    p.tap("lesson-7");
+    p.tap("close");
+    assert_eq!(p.rt.state.screen, Screen::Library);
+    p.tap("lesson-7");
+    p.tap("next");
+    p.tap("close");
+    assert_eq!(p.rt.state.screen, Screen::Library);
     p.tap("lesson-7");
     p.tap("next");
     p.finish();
@@ -359,6 +368,10 @@ fn practice_counts_for_the_library_only() {
     let text = p.rt.state.share_text().unwrap();
     assert!(!text.contains("in a row") && !text.contains('#'), "{text}");
     p.tap("done");
+    assert_eq!(p.rt.state.screen, Screen::Library);
+    p.sees("1 of 14 lessons done");
+    p.tap("close");
+    assert_eq!(p.rt.state.screen, Screen::Home);
     drop(p);
     let p = Phone::bare(Prefs::at(&path));
     assert_eq!(p.rt.state.best(7), Some(100));
@@ -585,7 +598,15 @@ fn tour(p: &mut Phone, mut look: impl FnMut(&mut Phone, &str)) {
         p.s().open_card(day);
         p.s().prompt = true;
         at(p, "card");
+        p.s().close();
+        assert_eq!(p.rt.state.screen, Screen::Result);
     }
+}
+
+/// The home screen shows everything at once, down to its two buttons.
+fn all_in_view(p: &Phone, height: f32, name: &str) {
+    let [_, y, _, h] = p.find("history").unwrap();
+    assert!((y + h - height).abs() < 60.0 && y + h <= height, "{name}: the buttons end at {} of {height}", y + h);
 }
 
 /// Everything stays on the screen, and everything to tap is big enough. Eight things in a row may be narrower.
@@ -613,7 +634,7 @@ fn every_screen_fits_with_big_enough_targets() {
     // More puzzles to try, in development.
     if let Ok(dir) = std::env::var("LGTM_MORE") { texts.extend(std::fs::read_dir(dir).unwrap().map(|f| std::fs::read_to_string(f.unwrap().path()).unwrap())) }
     // The approved phone, and the narrowest one that iOS 15 runs on.
-    for (width, height) in [(402.0, 874.0), (320.0, 568.0)] {
+    for (width, height) in [(320.0, 568.0), (375.0, 667.0), (402.0, 874.0)] {
         for text in &texts {
             // They also played it two days ago, so its recall question is due.
             DAY.set(FIRST + 2);
@@ -621,9 +642,15 @@ fn every_screen_fits_with_big_enough_targets() {
             p.s().stocked(FIRST, text);
             p.s().arrived(FIRST + 2, Answer::File(text.clone()));
             let title = puzzle::read(text).unwrap().title;
-            tour(&mut p, |p, at| fits(p, width, &format!("{title}, {at}, {width}")));
-            p.s().home();
+            tour(&mut p, |p, at| {
+                fits(p, width, &format!("{title}, {at}, {width}"));
+                if at == "home" { all_in_view(p, height, &title) }
+            });
+            p.s().close();
             fits(&mut p, width, "home, played");
+            all_in_view(&p, height, "played");
+            p.s().library();
+            fits(&mut p, width, "library");
             p.s().history();
             fits(&mut p, width, "history");
         }
@@ -652,12 +679,14 @@ fn old_saves_still_count() {
     let mut p = Phone::new(saved(OLD));
     assert_eq!((p.rt.state.streak(), p.rt.state.best(0), p.rt.state.best(2)), (3, Some(90), Some(80)));
     assert!(p.rt.state.daily.is_none(), "today is the shared puzzle now");
+    p.tap("history");
     p.tap("day-20810");
     p.sees("Before puzzle 1");
     p.sees("Binary search");
     let text = p.rt.state.share_text().unwrap();
     assert!(text.starts_with("👍 LGTM Binary search\n90/100 "), "{text}");
     p.tap("done");
+    p.tap("close");
     p.tap("go");
     p.finish();
     assert!(p.rt.state.share_text().unwrap().contains("\n🔥 4 days in a row\n"));
@@ -676,8 +705,9 @@ fn damaged_saves_keep_what_they_can() {
     // One entry lost its moves. Its score still counts, and the others are whole.
     let mut p = Phone::new(saved(&OLD.replacen("[[0,1,2,3,4]]", "[[0,1,2,3,4],[7]]", 1)));
     assert_eq!((p.rt.state.log.len(), p.rt.state.streak()), (3, 3));
+    p.tap("history");
     p.tap("day-20811");
-    assert_eq!(p.rt.state.screen, Screen::Home);
+    assert_eq!(p.rt.state.screen, Screen::History);
     // Moves that don't belong to the puzzle are dropped, and it's dealt again.
     let case = r#"{"log":[],"daily":{"id":null,"day":20813,"stage":1,"cost":[9,9],"held":[77]},"runs":[]}"#;
     let mut p = Phone::new(saved(case));
@@ -767,6 +797,19 @@ fn less_motion_and_larger_text() {
         tour(&mut p, |p, at| fits(p, 402.0, &format!("large text, {at}")));
         p.s().history();
         fits(&mut p, 402.0, "large text, history");
+        p.s().library();
+        fits(&mut p, 402.0, "large text, library");
+        // On a small phone the home screen is taller than the phone then, and scrolls to its buttons.
+        let mut p = Phone::sized(Prefs::memory(), (320.0, 568.0));
+        p.rt.set_system_text_scale(1.6);
+        p.s().arrived(FIRST, Answer::File(text.to_owned()));
+        fits(&mut p, 320.0, "large text, small phone");
+        assert!(p.find("history").unwrap()[1] > 568.0);
+        p.rt.wheel_xy(160.0, 300.0, 0.0, -2000.0);
+        p.settle();
+        all_in_view(&p, 568.0, "large text, scrolled");
+        p.tap("library");
+        assert_eq!(p.rt.state.screen, Screen::Library);
     }
 }
 
@@ -904,8 +947,11 @@ fn pattern_cards_and_a_prompt_for_any_agent() {
     p.sees("Watch out for");
     assert_eq!(p.rt.state.prompt_text().unwrap(), text);
     p.tap("deeper");
+    // A card closes to where it was opened: this result, or the library.
     p.tap("close");
-    p.sees("Pattern cards");
+    assert_eq!((p.rt.state.screen, p.puzzle().topic.clone()), (Screen::Result, topic));
+    p.tap("done");
+    p.sees("1 card and 14 lessons");
     // The next day has the same pattern, so there's still one card.
     DAY.set(FIRST + 2);
     p.s().came_back();
@@ -914,8 +960,12 @@ fn pattern_cards_and_a_prompt_for_any_agent() {
     p.finish();
     p.tap("done");
     assert_eq!(p.rt.state.deck().iter().map(|x| x.day).collect::<Vec<_>>(), [FIRST + 2]);
+    p.tap("library");
+    p.sees("Pattern cards");
     p.tap(&format!("card-{}", FIRST + 2));
     assert_eq!(p.rt.state.screen, Screen::Card);
+    p.tap("close");
+    assert_eq!(p.rt.state.screen, Screen::Library);
     drop(p);
     assert_eq!(Phone::bare(Prefs::at(&path)).rt.state.deck().len(), 1);
     assert_eq!(crate::ui::encoded("a b&c=d’é?\n(1)"), "a%20b%26c%3Dd%E2%80%99%C3%A9%3F%0A(1)");
@@ -968,6 +1018,7 @@ fn an_older_puzzle_comes_back_as_one_question() {
     p.tap("go");
     p.sees("It slipped.");
     p.tap("done");
+    p.tap("history");
     p.tap(&format!("day-{FIRST}"));
     assert!(p.rt.state.screen == Screen::Result && p.find("recall").is_none());
 }
@@ -1022,6 +1073,7 @@ fn a_card_fills_up_with_strong_days_and_recalled_puzzles() {
     assert_eq!(know(&mut p, FIRST + 1, false), 2);
     assert_eq!(know(&mut p, FIRST + 1, true), 3);
     p.settle();
+    p.tap("library");
     p.tap(&format!("card-{}", FIRST + 3));
     p.sees("3 of 5 lines filled.");
     assert_eq!(know(&mut p, FIRST, true), 4);

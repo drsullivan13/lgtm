@@ -46,7 +46,6 @@ pub fn month_of(day: u32) -> u32 { let (y, m, _) = parts(day); y * 12 + m - 1 }
 
 /// 0 is Sunday.
 pub fn weekday(day: u32) -> usize { ((day + 4) % 7) as usize }
-pub fn initial(day: u32) -> &'static str { &WEEKDAYS[weekday(day)][..1] }
 pub fn iso(day: u32) -> String { let (y, m, d) = parts(day); format!("{y:04}-{m:02}-{d:02}") }
 pub fn month_and_day(day: u32) -> String { let (_, m, d) = parts(day); format!("{} {d}", MONTHS[m as usize - 1]) }
 pub fn month_name(month: u32) -> String { format!("{} {}", MONTHS[(month % 12) as usize], month / 12) }
@@ -64,7 +63,7 @@ mod tests {
             let start = month_start(month_of(day));
             assert_eq!(start + parts(day).2 - 1, day);
         }
-        assert_eq!((month_name(month_of(FIRST)), initial(FIRST)), ("December 2026".into(), "S"));
+        assert_eq!(month_name(month_of(FIRST)), "December 2026");
         assert!((1..=1440).contains(&minutes_left()));
     }
 }
