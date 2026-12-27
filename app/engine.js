@@ -24,6 +24,7 @@ export const mark = (guess, answer) => lend([Uint8Array.from(guess), Uint8Array.
 export const score = (build, cost, steer) => x.fl_score(build, cost, steer);
 export const reviewScore = (find, cost, ask, verdict) => x.fl_review_score(find, cost, ask, verdict);
 export const near = (line, answer) => x.fl_near(line, answer);
+export const gap = right => x.fl_gap(right);
 export const streak = (days, today) => lend([Uint32Array.from(days)], p => x.fl_streak(p, days.length, today));
 export const bestStreak = days => lend([Uint32Array.from(days)], p => x.fl_best_streak(p, days.length));
 export const pick = (history, count) => lend([Uint8Array.from(history.flat())], p => x.fl_pick(p, history.length * 2, count));

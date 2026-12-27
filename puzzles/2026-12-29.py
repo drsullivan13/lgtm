@@ -18,6 +18,8 @@ P = dict(kind='case', topic='Sliding window', title='Fill the truck', hook='Disp
     budget=['O(n) time. Each stop goes in once and comes out once.', 'O(n²) time. The shrinking loop sits inside the growing loop.', 'O(n log n) time. Each stop can shrink the window log n times.'],
     proof=['Count how often each stop is touched. It should never be more than twice.', 'Time 4,000 stops. It should be under a second.', 'Compare it with the old version on my usual route.'],
     why='Starting again throws away a window that’s still useful. A loop in a loop isn’t always O(n²): what counts is how often each stop is touched. And one fast run doesn’t show how it grows.', tip='Don’t count the loops. Count how often each item gets touched.'),
+  recall=dict(q='One loop sits inside another. When is it still O(n)?', o=['When each item goes in once and out once', 'When the inside loop is usually short', 'When both loops stop at the same item'],
+    why='Count the touches, not the loops. Two touches for each item is O(n), however the loops look.'),
   fix=dict(say='Done. It grows and shrinks one window, and no stop is touched more than twice.',
     code=['def quick_fill(packages, need):', '  best, total, start = INF, 0, 0', '  for end, count in enumerate(packages):', '    total += count', '    if total >= need:', '      best = min(best, end - start + 1)', '      total -= packages[start]', '      start += 1', '  return best'],
     ok=False, why='It shrinks only once for each new stop. With 1, 1, 1, 7 it answers 4 stops, when the last one fills the truck alone. That if has to be a while.'))

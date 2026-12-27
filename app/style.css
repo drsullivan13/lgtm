@@ -227,7 +227,8 @@ details h3{margin-top:18px}details .code{background:var(--key);margin-top:12px}d
 .links{margin-top:12px}.links a{color:inherit;font-weight:700;padding-block:10px}
 
 .deck{display:grid;gap:10px;margin-top:14px}.deck button,.card{display:grid;gap:4px;text-align:left;width:100%;padding:16px;border-radius:16px;background:var(--sun);color:var(--on-sun);border-bottom:10px solid var(--disc)}
-.deck b{font-size:20px}.card{padding:22px 18px}
+.deck button{position:relative;padding-right:92px}.deck b{font-size:20px}.fill{position:absolute;right:14px;bottom:0;width:66px}.fill .sun{display:block;width:100%;margin:0}.card .sun{width:180px;margin:0 0 6px}
+.recall h2{margin-block:2px 12px}.recall .opts{margin-bottom:12px}.recall .opt{background:var(--key)}.recall .opt.yes{background:var(--hit)}.card{padding:22px 18px}
 .cues{padding-left:20px;display:grid;gap:6px;margin-top:6px}.page h2+.code{margin-top:8px}
 .cost{display:grid;gap:12px}.cost dt{font-weight:700}.cost dd{margin:0}
 .page a{color:inherit;font-weight:700}

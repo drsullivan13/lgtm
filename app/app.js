@@ -23,6 +23,7 @@ const date = (day, how) => new Date(day * 864e5).toLocaleDateString('en-US', { t
 // and `runs` holds the score of each practice run.
 let S = { log: [], daily: null, runs: [] };
 try { const saved = JSON.parse(localStorage.getItem(KEY)); if (Array.isArray(saved?.log)) S = saved; } catch { /* Play without saving. */ }
+if (S.recall && typeof S.recall !== 'object') delete S.recall;
 if (!S.runs) S = { log: S.log, daily: null, runs: S.log.map(e => [e.id, e.score]) };
 const keep = (key, value) => { try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* Play without saving. */ } };
 const save = () => keep(KEY, S);
@@ -53,7 +54,17 @@ async function load(day) {
 }
 const tabled = id => { const r = LESSONS[id].race; return { ...r, a: r.n.map(n => engine.race(id, n, false)), b: r.n.map(n => engine.race(id, n, true)) }; };
 /** Downloads the next few mornings, so they also work without a connection. */
-const stock = async () => { for (let d = 1; d <= 3; d++) if (await load(today() + d) !== 'ready') return; };
+const stock = async () => {
+  for (let d = 1; d <= 3; d++) if (await load(today() + d) !== 'ready') break;
+  // Puzzles played before cards and recall questions existed get them now. The puzzle itself stays as it was played.
+  for (const [day, p] of Object.entries(shelf)) {
+    if (p.kind !== 'case' || p.recall || !entry(Number(day))) continue;
+    try {
+      const r = await fetch(`daily/${iso(Number(day))}.json`, { cache: 'no-cache' }); if (!r.ok) continue;
+      const { card, more, recall } = await r.json(); Object.assign(p, { card, more, recall }); keep(SHELF, shelf);
+    } catch { return; }
+  }
+};
 
 let cur = null;   // The puzzle on screen: either S.daily or a practice run, which isn't saved.
 let card = null;  // The pattern card on screen.
@@ -72,6 +83,22 @@ function deck() {
   for (const e of [...S.log].reverse()) { const p = e.id === undefined && shelf[e.day], from = p && all.find(x => x.card && x.topic === p.topic); if (from && !won.has(p.topic)) won.set(p.topic, { ...p, card: from.card, more: from.card.more }); }
   return won;
 }
+/** Lines filled on a pattern's sun, out of five: one for each day at 90 or more, and one for each puzzle recalled later. */
+const filled = topic => Math.min(5, S.log.filter(e => e.id === undefined && shelf[e.day]?.kind === 'case' && shelf[e.day].topic === topic).reduce((n, e) => n + (e.score >= 90) + (S.recall?.[e.day]?.ever ? 1 : 0), 0));
+/** The day of the earlier puzzle to ask about today, or undefined. Each right answer makes the next wait longer. */
+function due() {
+  if (S.asked?.on === today()) return S.asked.day;
+  const late = S.log.filter(e => e.id === undefined && shelf[e.day]?.recall && e.day < today()).map(e => { const r = S.recall?.[e.day]; return [today() - (r?.on ?? e.day) - engine.gap(r?.right ?? 0), e.day]; }).filter(x => x[0] >= 0);
+  return late.sort((a, b) => b[0] - a[0] || a[1] - b[1])[0]?.[1];
+}
+function recallBox() {
+  const day = due(); if (day === undefined || !shelf[day]?.recall) return '';
+  const q = shelf[day].recall, done = S.asked?.on === today(), pick = done ? S.asked.pick : null, ago = today() - day;
+  return `<div class="note recall"><p class="soft">Still got it? From ${ago === 1 ? 'yesterday' : `${ago} days ago`}</p><h2>${esc(q.q)}</h2>
+    <div class="opts">${q.o.map((o, i) => option('recall', i, esc(o), done ? [pick] : [], q.a, done)).join('')}</div>
+    ${done ? `<p><b>${pick === q.a ? 'Still got it.' : 'It slipped.'}</b> ${esc(q.why)} ${pick === q.a ? `You’ll see it again in ${days(engine.gap(S.recall[day].right))}.` : 'You’ll see it again in 2 days.'}</p>` : '<p class="soft">One try. It doesn’t change today’s score.</p>'}</div>`;
+}
+const mini = topic => `<span class="fill" role="img" aria-label="${filled(topic)} of 5 lines filled">${sun(filled(topic))}</span>`;
 const deeper = p => p.more ? `<p>Go deeper: <a href="${esc(p.more[1])}" target="_blank" rel="noopener">${esc(p.more[0])}</a></p>` : '';
 const draw = p => p.kind === 'case' ? { hands: [], held: [], sends: [], pick: [null, null, null], verdict: null, hunt: [] } : { find: [], sends: [], pick: [null, null, null], verdict: null, hunt: [] };
 function begin(id) {
@@ -152,7 +179,7 @@ const views = {
       ${sun(lit, view === 'home' ? '' : 'rise')}<div class="talk"><div class="wrap">${talk}</div></div></header>
     ${S.log.length ? `<section><div class="wrap"><div class="head"><h2>Your last seven days</h2><button class="more" data-do="history">History</button></div>
       <div class="week">${Array.from({ length: 7 }, (_, i) => cell(day - 6 + i, date(day - 6 + i, { weekday: 'narrow' }))).join('')}</div></div></section>` : ''}
-    ${cards.size ? `<section><div class="wrap"><h2>Pattern cards</h2><p class="soft">One for each pattern you’ve played. Keep them handy at work.</p><div class="deck">${[...cards].map(([topic, x]) => `<button data-do="card" data-t="${esc(topic)}"><b>${esc(topic)}</b><span>${esc(x.card.say)}</span></button>`).join('')}</div></div></section>` : ''}
+    ${cards.size ? `<section><div class="wrap"><h2>Pattern cards</h2><p class="soft">Fill the five lines of each sun: one for every day at 90 or more, and one for every puzzle you still remember later.</p><div class="deck">${[...cards].map(([topic, x]) => `<button data-do="card" data-t="${esc(topic)}">${mini(topic)}<b>${esc(topic)}</b><span>${esc(x.card.say)}</span></button>`).join('')}</div></div></section>` : ''}
     <section><div class="wrap"><h2>The library</h2><p class="soft">${learned} of ${LESSONS.length} lessons done. Play these as often as you like. They don’t change your daily score.</p>
       ${UNITS.map((u, i) => `<div class="unit"><h3>${u}</h3><ol>${LESSONS.map((x, j) => {
         if (x.unit !== i) return '';
@@ -188,7 +215,7 @@ const views = {
 
   card() {
     const p = deck().get(card), x = p.card;
-    return `${bar('Pattern card')}<div class="wrap page"><div class="card"><h1 tabindex="-1">${esc(p.topic)}</h1><p>${esc(x.say)}</p></div>
+    return `${bar('Pattern card')}<div class="wrap page"><div class="card">${sun(filled(p.topic), 'rise')}<h1 tabindex="-1">${esc(p.topic)}</h1><p>${esc(x.say)}</p><p><b>${filled(p.topic) === 5 ? 'Full sun. You own this one.' : `${filled(p.topic)} of 5 lines filled.`}</b></p></div>
       <div><h2>Reach for it when</h2><ul class="cues">${x.when.map(t => `<li>${esc(t)}</li>`).join('')}</ul></div>
       <div><h2>Its shape</h2>${plain(x.code)}</div>
       <dl class="cost"><div><dt>Time</dt><dd>${esc(x.time)}</dd></div><div><dt>Space</dt><dd>${esc(x.space)}</dd></div><div><dt>Watch out for</dt><dd>${esc(x.trap)}</dd></div></dl>
@@ -204,10 +231,11 @@ const views = {
       <p>${esc(p.title)}${c.practice ? '. Practice doesn’t change your streak.' : now && run > 1 ? `, and ${days(run)} in a row` : ''}</p></div></div>
       <div class="wrap page"><div class="share"><p>${esc(shareText())}</p><div class="go">${navigator.share ? '<button class="btn" data-do="send">Share</button>' : ''}<button class="btn ${navigator.share ? 'line' : ''}" data-do="copy">Copy</button></div></div>
       <div class="note"><h2>How it went</h2><ul class="rounds">${went(c, p).map(([name, ok, words]) => `<li class="${ok ? 'ok' : 'bad'}"><i aria-hidden="true">${ok ? '✓' : '×'}</i><b>${name}</b><span>${words}</span></li>`).join('')}</ul></div>
+      ${!c.practice && now ? recallBox() : ''}
       ${toAgent(p)}
-      ${!c.practice && deck().has(p.topic) ? `<button class="btn line" data-do="card" data-t="${esc(p.topic)}">See your ${esc(p.topic.toLowerCase())} card</button>` : ''}
+      ${!c.practice && deck().has(p.topic) ? `<div class="deck"><button data-do="card" data-t="${esc(p.topic)}">${mini(p.topic)}<b>${esc(p.topic)}</b><span>${filled(p.topic) === 5 ? 'Full sun. You own this one.' : `${filled(p.topic)} of 5 lines filled. ${total >= 90 ? 'Today added one.' : 'Score 90 or more to fill the next.'}`}</span></button></div>` : ''}
       <details class="note"><summary>See the answers</summary>${answers(p)}</details>
-      ${!c.practice && now ? `<p class="soft">Puzzle ${no(c.day) + 1} arrives in ${until()}.</p>` : ''}
+      ${!c.practice && now ? `<p class="soft">Puzzle ${no(c.day) + 1} arrives in ${until()}${shelf[c.day + 1] ? `: <b>${esc(shelf[c.day + 1].title)}</b>. ${esc(shelf[c.day + 1].hook)}` : '.'}</p>` : ''}
       <button class="btn line" data-do="${held ?? 'home'}">Done</button></div>`;
   },
 };
@@ -557,6 +585,12 @@ const acts = {
     if (c.practice) { if (!c.done) { c.done = true; S.runs.push([c.id, points(c, p)]); save(); } }
     else if (!entry(c.day)) { const { day, practice, pick, held: _, slots, bank, opts, next, ...play } = c; S.log.push({ day, title: p.title, score: points(c, p), play }); if (S.daily === c) S.daily = null; save(); }
     held = null; show('result'); countUp();
+  },
+  recall(v) {
+    const day = due(), q = shelf[day].recall, won = v === q.a, was = S.recall?.[day];
+    S.asked = { on: today(), day, pick: v };
+    S.recall = { ...S.recall, [day]: { on: today(), right: won ? (was?.right ?? 0) + 1 : 0, ever: won || !!was?.ever } }; save();
+    const y = scrollY; show('result', 0); scrollTo(0, y); buzz(won ? [10, 40, 18] : 30); pop(`[data-do=recall][data-v="${v}"]`, won ? 'pop' : 'shake'); say(won ? 'Right.' : 'Not that one.');
   },
   async send() { try { await navigator.share({ text: shareText() }); } catch { /* They changed their mind. */ } },
   async hand() { try { await navigator.share({ text: promptFor(view === 'card' ? deck().get(card) : content(cur)) }); } catch { /* They changed their mind. */ } },

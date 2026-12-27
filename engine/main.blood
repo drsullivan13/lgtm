@@ -53,6 +53,11 @@ pub fn near(line: u32, answer: u32) -> u8 {
     if gap == 0 { HIT } else { if gap <= 2 { MOVED } else { MISS } }
 }
 
+/// Days to wait before asking about a puzzle again, after `right` right answers in a row.
+pub fn gap(right: u32) -> u32 {
+    if right == 0 { 2 } else { if right == 1 { 7 } else { if right == 2 { 21 } else { 60 } } }
+}
+
 /// Consecutive days ending today, or ending yesterday if today has not been played yet.
 /// `days` holds day numbers in ascending order.
 pub fn streak(days: [u32], today: u32) -> u32 {
@@ -165,6 +170,9 @@ pub fn fl_review_score(find: u32, cost: u32, ask: u32, verdict: u32) -> u32 { re
 @export("fl_near")
 pub fn fl_near(line: u32, answer: u32) -> u32 { near(line, answer).to_u32() }
 
+@export("fl_gap")
+pub fn fl_gap(right: u32) -> u32 { gap(right) }
+
 @export("fl_streak")
 pub fn fl_streak(days: [u32], today: u32) -> u32 { streak(days, today) }
 
@@ -191,6 +199,7 @@ pub fn root(flag: u32) -> u32 {
         let _ = fl_score(1, 1, 1)
         let _ = fl_review_score(1, 1, 1, 1)
         let _ = fl_near(1, 1)
+        let _ = fl_gap(1)
         let _ = fl_streak(day, 0)
         let _ = fl_best_streak(day)
         let _ = fl_pick(one, 1)

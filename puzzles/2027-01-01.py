@@ -18,6 +18,8 @@ P = dict(kind='case', topic='Sliding window', title='New year, one walk', hook='
     budget=['O(n) time on every street. Space only for the errands.', 'O(n) time on a normal street. The far end is rare.', 'O(n²) time on the worst street. Every start has to be tried.'],
     proof=['Compare it with the old version on streets with lots of repeats.', 'Compare it with the old version on a street with one of each shop.', 'Time the street with the post office last. It should be 5 ms.'],
     why='With one of each shop nothing is ever spare, so shrinking is hardly tested. Repeats are where it gets tricky. And timing shows that it’s fast, not that it’s right.', tip='Ask your agent for the worst case, then ask it to test that one.'),
+  recall=dict(q='You want the shortest stretch that has everything. When do you shrink it?', o=['As long as nothing is missing', 'Once, when nothing is missing', 'When something goes missing'],
+    why='Keep shrinking until you’d lose something you need. The last good size is the one to remember.'),
   fix=dict(say='Done. Every street takes 5 ms, and it agrees with the old version on the 20 streets I tried.',
     code=['def one_walk(street, errands):', '  need, missing = Counter(errands), len(errands)', '  start, best = 0, INF', '  for end, shop in enumerate(street):', '    if need[shop] > 0: missing -= 1', '    need[shop] -= 1', '    while missing == 0:', '      best = min(best, end - start + 1)', '      need[street[start]] += 1', '      missing += 1', '      start += 1', '  return best'],
     ok=False, why='Dropping a spare bakery counts as losing the bread, so it stops shrinking too soon. missing should go up only if need is now above zero. Twenty streets missed it.'))

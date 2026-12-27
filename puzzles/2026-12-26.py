@@ -18,6 +18,8 @@ P = dict(kind='case', topic='Sliding window', title='The endless mix', hook='The
     budget=['O(n) time, O(n) space. Remember where you last saw each artist.', 'O(n) time, O(1) space. Remember only the artist of the song before this one.', 'O(n²) time, O(n) space. Remember the artists of each stretch.'],
     proof=['Time 4,000 and 8,000 songs. The time should double, not go up four times.', 'Time 4,000 songs before and after. It should be at least twice as fast.', 'Time 8,000 songs. The app should answer in less than one second.'],
     why='You worked out the idea, so the agent only has to type it. A time and space budget is something you can check. One fast run isn’t proof of how it grows.', tip='Give your agent the idea and the budget, not only the goal.'),
+  recall=dict(q='A window hits an artist it already has. Where does the start go?', o=['Past the older copy, and never back', 'Past the older copy, even if that’s behind it', 'To the new song, so nothing repeats'],
+    why='The start only moves forward. If the older copy has already left the window, the start stays put.'),
   fix=dict(say='Done, with one sliding window. 4,000 songs take 2 ms and 8,000 take 4 ms, so it doubles like you asked.',
     code=['def longest_mix(songs):', '  last, start, best = {}, 0, 0', '  for i, song in enumerate(songs):', '    if song.artist in last:', '      start = last[song.artist] + 1', '    last[song.artist] = i', '    best = max(best, i - start + 1)', '  return best'],
     ok=False, why='It’s fast, but the start can move backward. Try Ana, Bo, Bo, Ana: the last Ana drags the start back to the first Bo, and Bo plays twice. It needs max(start, last[song.artist] + 1).'))

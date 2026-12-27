@@ -16,7 +16,8 @@ a coding agent to help:
    to tap the line it's on. Then watch your app recover.
 
 Each week is about one pattern, such as sliding window, with an optional lesson every day. Monday is gentle and Saturday
-isn't. You collect a card for each pattern, and every puzzle ends
+isn't. You collect a card for each pattern and fill it with
+strong days, older puzzles come back as a quick recall question, and every puzzle ends
 with a prompt to try the idea on your own code with any agent. Then share your score, keep your streak, and look back through your history. On Sundays you build it yourself instead:
 five lines of code in five tries. The library has 14 more lessons to play whenever you like.
 
