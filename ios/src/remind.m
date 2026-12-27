@@ -38,7 +38,8 @@ void lgtm_remind(const char *json, int ask, void *context, lgtm_answer done) {
     BOOL waiting;
     @synchronized (UNUserNotificationCenter.class) {
       newest = list;
-      waiting = asking;
+      // Turning the reminder off isn't a reason to offer it again, so an empty list never hears UNASKED.
+      waiting = asking || list.count == 0;
       if (ask) asking = YES;
       [center removeAllPendingNotificationRequests];
       [center removeAllDeliveredNotifications];
