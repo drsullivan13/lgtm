@@ -17,8 +17,8 @@ pub fn home(s: &Game, k: &Look) -> El {
     let going = s.daily.as_ref().filter(|m| done.is_none() && m.day == day && m.started());
     let shown = done.map_or_else(|| going.map_or(0, |m| (m.stage + 1).min(4)), |e| lit(e.score.into()));
 
-    // On the shortest phones, the gaps and the sun make room for the words.
-    let gap = if k.vh < 600.0 { 0.5 } else { 1.0 };
+    // On short phones, the gaps and the sun make room for the words.
+    let gap = if k.vh < 700.0 { 0.5 } else { 1.0 };
     let mut talk = col().pt(20.0 * gap);
     let mut go: Vec<El> = vec![];
     match (done, s.got, s.puzzle(day)) {
