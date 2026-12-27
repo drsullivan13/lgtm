@@ -175,7 +175,7 @@ const views = {
       : got !== 'ready' ? `<h1 tabindex="-1">${{ loading: 'One moment', offline: 'No puzzle yet', update: 'Time to update' }[got]}</h1><p>${{ loading: 'Getting today’s puzzle.', offline: 'Today’s puzzle didn’t load. Check your connection and try again. The library works offline.', update: `Today’s puzzle needs a newer ${NAME}. Update it, then come back.` }[got]}</p>${got === 'offline' ? '<div class="go"><button class="btn" data-do="again">Try again</button></div>' : ''}`
       : `<h1 tabindex="-1">${esc(p.title)}</h1><p>${esc(p.hook)}</p><div class="go">${mid
         ? '<button class="btn" data-do="daily">Continue</button><button class="btn line" data-do="lesson">Read the lesson</button>'
-        : `<button class="btn" data-do="daily">${{ case: 'Look into it', review: 'Start the review', build: 'Start building' }[p.kind]}</button><button class="btn line" data-do="lesson">Read the lesson first</button>`}</div>${p.kind === 'case' ? `<p class="pattern">This week’s pattern: ${esc(p.topic)}</p>` : ''}`;
+        : `<button class="btn" data-do="daily">${{ case: 'Look into it', review: 'Start the review', build: 'Start building' }[p.kind]}</button><button class="btn line" data-do="lesson">Read the lesson first</button>`}</div>${newHere() ? '<p class="pattern">New here? It takes about five minutes, and you get one go a day.</p>' : p.kind === 'case' ? `<p class="pattern">This week’s pattern: ${esc(p.topic)}</p>` : ''}`;
 const played = S.log.filter(e => e.day >= FIRST).length, cards = deck().size;
     return `<div class="home"><header class="hero"><div class="wrap top"><span>${NAME} #${no(day)}</span><span>${run ? `${days(run)} in a row` : date(day, { weekday: 'long', month: 'long', day: 'numeric' })}</span></div>
       ${sun(lit, view === 'home' ? '' : 'rise')}<div class="talk"><div class="wrap">${talk}</div></div></header>
@@ -245,7 +245,7 @@ const played = S.log.filter(e => e.day >= FIRST).length, cards = deck().size;
       <p class="soft">You never need an account to play. <a href="privacy.html">Privacy</a></p></div>`;
   },
 
-  play() { const p = content(cur); return KINDS[p.kind].rounds[cur.stage](cur, p); },
+  play() { const p = content(cur); return KINDS[p.kind].rounds[cur.stage](cur, p).replace('<div class="wrap page">', page => page + hint(cur, p)); },
 
   result() {
     const c = cur, p = content(c), total = final(c, p), run = streak(), now = c.day === today(), bug = shippedBug(c, p);
@@ -296,6 +296,23 @@ async function sync() {
   if (missing.length) refresh();
   if (again) sync();
 }
+
+// One short hint per round, only on the first daily puzzle someone ever plays.
+const newHere = () => !S.log.length;
+const HINTS = {
+  case: [p => `Compare the numbers from row to row. ${p.cost.o.some(o => o.startsWith('O(')) ? 'O( ) is short for how the work grows with the data: with O(n), twice the data means twice the work.' : 'How they grow tells you what the code is doing.'}`,
+    () => 'Do this step yourself, the way the better code would. Tap to choose, and tap again to undo.',
+    () => 'This is the message your agent gets. Right choices stay, so you only fix the ones that were wrong.',
+    () => `Read it like a teammate’s code. ${NAME} means “looks good to me”: ship it. “Not yet” means you think there’s a bug.`],
+  build: [() => `Put the lines in order. After you check, ${MARK[2]} is the right line in the right place, ${MARK[1]} belongs in another slot, and ${MARK[0]} is a trap.`,
+    p => p.cost.o.some(o => o.startsWith('O(')) ? 'O( ) is short for how time or memory grows with the data: O(1) stays the same, and O(n) doubles when the data doubles.' : 'Think about how it grows when the data doubles.',
+    () => 'Agents write code that looks right. Your job is to know when it isn’t.'],
+  review: [() => 'Read the code the way you’d read a teammate’s, and tap the line that worries you.',
+    () => 'Think about what happens to that line when there’s a lot more data.',
+    () => 'This is the message your agent gets. Right choices stay, so you only fix the ones that were wrong.',
+    () => `${NAME} means “looks good to me”: ship it. “Not yet” means you think there’s a bug.`],
+};
+const hint = (c, p) => c.practice || !newHere() || over(c, p) || c.verdict != null ? '' : `<p class="hint"><b>First time?</b> ${HINTS[p.kind][c.stage](p)}</p>`;
 
 const toAgent = p => `<div class="note tip"><h2>Take this to your agent</h2><p>${esc(p.steer.tip)}</p>
         <details><summary>Get a prompt for your own code</summary><p class="prompt">${esc(promptFor(p))}</p></details>

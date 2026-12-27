@@ -116,6 +116,7 @@ section>.wrap>.soft{margin-top:4px}
 .opt.yes{background:var(--hit);color:#fff;box-shadow:none;font-weight:600}
 .opt:disabled{cursor:default}
 .scale .opt span{font-size:20px;font-weight:600}
+.hint{border-left:4px solid var(--disc);padding:2px 0 2px 12px}
 .msg{background:var(--box);border-radius:4px 18px 18px;padding:14px 16px}
 .msg h3{font-size:15px;color:var(--soft)}
 .lines{background:var(--box);border-radius:16px;padding:8px;display:grid;gap:3px}
