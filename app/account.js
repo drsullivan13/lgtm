@@ -2,7 +2,7 @@
 // Talks to Supabase directly. The database rules in supabase/migrations decide who can see what.
 
 // The key is meant to be public. While HOST is empty, the app doesn't mention accounts.
-const LIVE = { HOST: '', KEY: '' };
+const LIVE = { HOST: 'https://hzrzhzaocuymclrrkvrh.supabase.co', KEY: 'sb_publishable_MZb3AtBuTLD-R3VIHOLQBQ_vS3pfko6' };
 const { HOST, KEY } = globalThis.LGTM_ACCOUNTS ?? LIVE;
 const SESSION = 'lgtm.account', TRIP = 'lgtm.login';
 export const ready = HOST !== '';

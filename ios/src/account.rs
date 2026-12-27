@@ -13,8 +13,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// The server, and its key, which is meant to be public. While `HOST` is empty, the app doesn't mention accounts.
 /// `app/account.js` has the same two.
-const HOST: &str = "";
-const KEY: &str = "";
+const HOST: &str = "https://hzrzhzaocuymclrrkvrh.supabase.co";
+const KEY: &str = "sb_publishable_MZb3AtBuTLD-R3VIHOLQBQ_vS3pfko6";
 /// Where the login page sends people back to. It has to be on the server's list, in `supabase/config.jsonc`.
 const BACK: &str = "com.drsullivan13.lgtm://login";
 /// The login's place in the Keychain.
