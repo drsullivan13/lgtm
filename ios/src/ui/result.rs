@@ -1,6 +1,6 @@
 //! The score, the text to share, and the answers.
 
-use super::rounds::finished;
+use super::rounds::{State, finished, option, react};
 use super::*;
 use crate::dates::{self, no};
 use crate::game::Play;
@@ -33,15 +33,57 @@ pub fn result(s: &Game, c: &Play, k: &Look) -> El {
             .child(k.words(words, 17.0, if ok { 400.0 } else { 700.0 }, 1.5).align(Align::End).grow(1.0).min_w(0.0))
     }));
     let card = s.deck().into_iter().find(|x| !c.practice && x.p.topic == p.topic)
-        .map(|x| k.outline(&format!("See your {} card", p.topic.to_lowercase()), Act::Card(x.day), k.ink).key("card"));
+        .map(|x| {
+            let lines = s.filled(&p.topic);
+            let next = if lines == 5 { "" } else if total >= 90 { " Today added one." } else { " Score 90 or more to fill the next." };
+            front(k, &p.topic, &format!("{}{next}", fullness(lines)), lines, x.day).key("card")
+        });
     let details = col().fill(k.boxed).radius(16.0).padding(8.0)
         .child(opener(k, "See the answers", s.answers, Act::Answers, k.ink).key("answers").px(8.0)).children(s.answers.then(|| answers(c, k).px(8.0).pb(8.0)));
     let left = dates::minutes_left();
-    let body = page(k).child(share).child(went).child(to_agent(s, k, &p.tip)).children(card).child(details)
-        .children(today.then(|| k.soft(format!("Puzzle {} arrives in {} h {} min.", no(day) + 1, left / 60, left % 60))))
+    let body = page(k).child(share).child(went).children(today.then(|| recall(s, k)).flatten()).child(to_agent(s, k, &p.tip)).children(card).child(details)
+        .children(today.then(|| {
+            let start = format!("Puzzle {} arrives in {} h {} min", no(day) + 1, left / 60, left % 60);
+            match s.puzzle(day + 1) {
+                Some(p) => {
+                    let from = start.len() + 2;
+                    k.soft(format!("{start}: {}. {}", p.title, p.hook)).spans(vec![Span::new(from, from + p.title.len()).weight(700.0)])
+                }
+                None => k.soft(format!("{start}.")),
+            }.key("tomorrow")
+        }))
         .child(k.outline("Done", Act::Done, k.ink).key("done"))
         .pb(24.0 + k.safe[2]);
     screen(bar(k, &title, None), col().child(head).child(body), None)
+}
+
+/// One quick question about an older puzzle.
+fn recall(s: &Game, k: &Look) -> Option<El> {
+    let (today, day) = (s.today(), s.due()?);
+    let q = s.puzzle(day)?.recall.as_ref()?;
+    let pick = s.asked.filter(|a| a.on == today).map(|a| a.pick);
+    let ago = today.saturating_sub(day);
+    let head = col().gap(2.0).child(k.soft(format!("Still got it? From {}", if ago == 1 { "yesterday".into() } else { format!("{} ago", days(ago)) }))).child(k.title(&q.ask, 20.0));
+    let choices = col().gap(8.0).children((0..).zip(&q.options).map(|(i, words)| {
+        let (state, after, spoken) = match pick {
+            Some(_) if i == q.answer => (State::Yes, "✓", ", right"),
+            Some(x) if i == x => (State::No, "×", ", not this one"),
+            _ => (State::Open, "", ""),
+        };
+        let yes = state == State::Yes;
+        let line = option(k, k.words(words, 17.0, if yes { 600.0 } else { 400.0 }, 1.35), format!("{words}{spoken}"), state, after, pick.is_some(), Act::Recall(i));
+        react(s, if yes { line } else { line.fill(k.key) }, i).key(format!("recall-{i}"))
+    }));
+    let end = match pick {
+        None => k.soft("One try. It doesn’t change today’s score."),
+        Some(x) => {
+            let right = x == q.answer;
+            let start = if right { "Still got it." } else { "It slipped." };
+            let wait = days(crate::engine::gap(s.recall.get(&day).map_or(0, |r| r.right)));
+            k.body(format!("{start} {} You’ll see it again in {wait}.", q.why)).spans(vec![Span::new(0, start.len()).weight(700.0)])
+        }
+    };
+    Some(note(k).gap(12.0).key("recall").child(head).child(choices).child(end))
 }
 
 /// Slow rays of light behind a high score.

@@ -29,6 +29,8 @@ pub struct Puzzle {
     pub card: Option<Card>,
     /// The page to read next.
     pub more: Option<Link>,
+    /// A quick question for a later day.
+    pub recall: Option<Question>,
 }
 
 /// The pattern on one card, to use at work.
@@ -190,6 +192,18 @@ pub fn read(text: &str) -> Result<Puzzle, Bad> {
     puzzle(&v, &kind).ok_or(Bad::Broken)
 }
 
+/// Adds what `new` has for later days to `old`, the same puzzle from before those existed. The rest stays as it was played.
+pub fn topped_up(old: &str, new: &str) -> Option<String> {
+    let (mut old, new) = (parse_owned(old).ok()?, parse_owned(new).ok()?);
+    let entries = old.as_object_mut()?;
+    for key in ["card", "more", "recall"] {
+        let Some(value) = new.get(key) else { continue };
+        entries.retain(|(k, _)| k != key);
+        entries.push((key.to_owned(), value.clone()));
+    }
+    Some(old.to_string())
+}
+
 fn puzzle(v: &Value, kind: &str) -> Option<Puzzle> {
     let race = v.get("race")?;
     let work = [counts(race, "a")?, counts(race, "b")?];
@@ -226,6 +240,7 @@ fn build(v: &Value, kind: &str, topic: String, work: [Vec<u64>; 2]) -> Option<Pu
         tip: string(steer, "tip")?,
         card: v.get("card").and_then(card),
         more: v.get("more").and_then(link),
+        recall: v.get("recall").and_then(|x| question(x, strings(x, "o", 3..=3)?)),
         kind: match kind {
             "build" => Kind::Build(lines(v, steer)?),
             "review" => Kind::Review(pull(v.get("pr")?)?, reply(v, steer)?),

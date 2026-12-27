@@ -7,6 +7,7 @@ mod ffi {
         pub fn fl_score(build: u32, cost: u32, steer: u32) -> u32;
         pub fn fl_review_score(find: u32, cost: u32, ask: u32, verdict: u32) -> u32;
         pub fn fl_near(line: u32, answer: u32) -> u32;
+        pub fn fl_gap(right: u32) -> u32;
         pub fn fl_best_streak(days: *const u32, n: usize) -> u32;
         pub fn fl_streak(days: *const u32, n: usize, today: u32) -> u32;
         pub fn fl_pick(history: *const u8, n: usize, count: u32) -> u32;
@@ -47,6 +48,9 @@ pub fn near(line: u8, answer: u8) -> u8 {
     checked("fl_near", unsafe { ffi::fl_near(line.into(), answer.into()) }) as u8
 }
 
+/// Days to wait before asking about a puzzle again, after `right` right answers in a row.
+pub fn gap(right: u32) -> u32 { checked("fl_gap", unsafe { ffi::fl_gap(right) }) }
+
 /// The longest run of days. `days` must be in ascending order, without repeats.
 pub fn best_streak(days: &[u32]) -> u32 {
     checked("fl_best_streak", unsafe { ffi::fl_best_streak(days.as_ptr(), days.len()) })
@@ -86,6 +90,7 @@ mod tests {
         assert_eq!((review_score(1, 1, 1, 1), review_score(4, 2, 3, 0), review_score(0, 0, 0, 0)), (100, 26, 0));
         assert_eq!([near(4, 4), near(6, 4), near(2, 4), near(7, 4)], [2, 1, 1, 0]);
         assert_eq!((best_streak(&[1, 2, 5, 6, 7, 9]), best_streak(&[])), (3, 0));
+        assert_eq!([gap(0), gap(1), gap(2), gap(9)], [2, 7, 21, 60]);
         assert_eq!((pick(&[], 14), pick(&[[0, 40], [1, 80], [2, 90]], 14)), (0, 0));
         let mut tiles = shuffle(42, 8);
         tiles.sort();

@@ -1,7 +1,7 @@
 //! Plays the real screens with pointer events, with nothing drawn, nothing downloaded and nothing saved outside the test.
 
 use crate::dates::{FIRST, iso};
-use crate::game::{Game, Got, Just, Screen, commas, verdict};
+use crate::game::{Asked, Game, Got, Just, Recall, Screen, commas, verdict};
 use crate::lessons;
 use crate::puzzle::{self, Bad, Kind, Puzzle};
 use crate::shelf::Answer;
@@ -573,6 +573,10 @@ fn tour(p: &mut Phone, mut look: impl FnMut(&mut Phone, &str)) {
         p.s().next_stage();
     }
     at(p, "result");
+    if p.rt.state.due().is_some() {
+        p.s().answer_recall(0);
+        at(p, "recall, answered");
+    }
     p.s().answers = true;
     p.s().prompt = true;
     p.rt.frame(0.0);
@@ -611,8 +615,11 @@ fn every_screen_fits_with_big_enough_targets() {
     // The approved phone, and the narrowest one that iOS 15 runs on.
     for (width, height) in [(402.0, 874.0), (320.0, 568.0)] {
         for text in &texts {
-            let mut p = Phone::sized(Prefs::memory(), (width, height));
-            p.s().arrived(FIRST, Answer::File(text.clone()));
+            // They also played it two days ago, so its recall question is due.
+            DAY.set(FIRST + 2);
+            let mut p = Phone::sized(saved(&format!("{}}}", scores(&[(FIRST, 90)]))), (width, height));
+            p.s().stocked(FIRST, text);
+            p.s().arrived(FIRST + 2, Answer::File(text.clone()));
             let title = puzzle::read(text).unwrap().title;
             tour(&mut p, |p, at| fits(p, width, &format!("{title}, {at}, {width}")));
             p.s().home();
@@ -912,6 +919,166 @@ fn pattern_cards_and_a_prompt_for_any_agent() {
     drop(p);
     assert_eq!(Phone::bare(Prefs::at(&path)).rt.state.deck().len(), 1);
     assert_eq!(crate::ui::encoded("a b&c=d’é?\n(1)"), "a%20b%26c%3Dd%E2%80%99%C3%A9%3F%0A(1)");
+}
+
+/// A save with these days and scores, and nothing about how they were played.
+fn scores(days: &[(u32, u8)]) -> String {
+    let log: Vec<_> = days.iter().map(|(day, score)| format!(r#"{{"day":{day},"title":"","score":{score},"play":null}}"#)).collect();
+    format!(r#"{{"log":[{}],"daily":null,"runs":[]"#, log.join(","))
+}
+/// A phone that played these days, with a case for each of them.
+fn played(days: &[(u32, u8)], today: u32) -> Phone {
+    DAY.set(today);
+    let mut p = Phone::bare(saved(&format!("{}}}", scores(days))));
+    for (day, _) in days { p.s().stocked(*day, CASE) }
+    p
+}
+
+#[test]
+fn an_older_puzzle_comes_back_as_one_question() {
+    let path = store("recall");
+    DAY.set(FIRST);
+    let mut p = Phone::new(Prefs::at(&path));
+    p.tap("go");
+    p.finish();
+    // Nothing is due yet. Tomorrow's puzzle is already here.
+    assert!(p.find("recall").is_none());
+    let next = p.rt.state.puzzle(FIRST + 1).unwrap().clone();
+    p.sees(&format!(": {}. {}", next.title, next.hook));
+    drop(p);
+    DAY.set(FIRST + 2);
+    let mut p = Phone::new(Prefs::at(&path));
+    p.tap("go");
+    p.finish();
+    p.sees("Still got it? From 2 days ago");
+    p.sees("One try. It doesn’t change today’s score.");
+    let (score, text) = (p.rt.state.log[1].score, p.rt.state.share_text());
+    let q = p.rt.state.puzzle(FIRST).unwrap().clone();
+    let q = q.recall.as_ref().unwrap();
+    p.tap(&format!("recall-{}", (q.answer + 1) % 3));
+    p.sees(&format!("It slipped. {} You’ll see it again in 2 days.", q.why));
+    // One try.
+    p.tap(&format!("recall-{}", q.answer));
+    assert_eq!(p.rt.state.recall[&FIRST], Recall { on: FIRST + 2, right: 0, ever: false });
+    assert_eq!((p.rt.state.log[1].score, p.rt.state.share_text()), (score, text));
+    drop(p);
+    // It's still answered after the app closes, and on another day only the score shows.
+    let mut p = Phone::bare(Prefs::at(&path));
+    assert_eq!(p.rt.state.asked, Some(Asked { on: FIRST + 2, day: FIRST, pick: (q.answer + 1) % 3 }));
+    p.tap("go");
+    p.sees("It slipped.");
+    p.tap("done");
+    p.tap(&format!("day-{FIRST}"));
+    assert!(p.rt.state.screen == Screen::Result && p.find("recall").is_none());
+}
+
+#[test]
+fn each_right_answer_makes_the_next_wait_longer() {
+    let mut p = played(&[(FIRST, 100)], FIRST + 1);
+    let right = p.rt.state.puzzle(FIRST).unwrap().recall.as_ref().unwrap().answer;
+    let mut day = FIRST;
+    for (i, wait) in [2, 7, 21, 60, 60].into_iter().enumerate() {
+        DAY.set(day + wait - 1);
+        assert_eq!(p.rt.state.due(), None);
+        day += wait;
+        DAY.set(day);
+        assert_eq!(p.rt.state.due(), Some(FIRST));
+        assert_eq!(p.s().answer_recall(right), Some(true));
+        assert_eq!(p.s().answer_recall(right), None);
+        assert_eq!(p.rt.state.recall[&FIRST], Recall { on: day, right: i as u32 + 1, ever: true });
+    }
+    // One wrong answer starts the wait again, but the line on the card stays.
+    DAY.set(day + 60);
+    assert_eq!(p.s().answer_recall((right + 1) % 3), Some(false));
+    assert_eq!(p.rt.state.recall[&FIRST], Recall { on: day + 60, right: 0, ever: true });
+    DAY.set(day + 61);
+    assert_eq!(p.rt.state.due(), None);
+    DAY.set(day + 62);
+    assert_eq!(p.rt.state.due(), Some(FIRST));
+}
+
+#[test]
+fn one_question_a_day_the_latest_first() {
+    let mut p = played(&[(FIRST, 50), (FIRST + 1, 50), (FIRST + 2, 50), (FIRST + 9, 50)], FIRST + 9);
+    p.s().recall.insert(FIRST, Recall { on: FIRST + 5, right: 0, ever: false });
+    // The second day has waited longest since it was due.
+    assert_eq!(p.rt.state.due(), Some(FIRST + 1));
+    p.s().answer_recall(0);
+    assert_eq!((p.rt.state.due(), p.s().answer_recall(1)), (Some(FIRST + 1), None));
+    DAY.set(FIRST + 10);
+    assert_eq!(p.rt.state.due(), Some(FIRST + 2));
+    // Of two that waited as long, the older one.
+    p.s().recall.insert(FIRST, Recall { on: FIRST + 2, right: 0, ever: false });
+    assert_eq!(p.rt.state.due(), Some(FIRST));
+}
+
+#[test]
+fn a_card_fills_up_with_strong_days_and_recalled_puzzles() {
+    let days = [(FIRST, 90), (FIRST + 1, 89), (FIRST + 2, 100), (FIRST + 3, 40)];
+    let mut p = played(&days, FIRST + 3);
+    let topic = p.rt.state.puzzle(FIRST).unwrap().topic.clone();
+    assert_eq!((p.rt.state.filled(&topic), p.rt.state.filled("Binary search")), (2, 0));
+    let know = |p: &mut Phone, day, ever| { p.s().recall.insert(day, Recall { on: FIRST + 3, right: 0, ever }); p.rt.state.filled(&topic) };
+    assert_eq!(know(&mut p, FIRST + 1, false), 2);
+    assert_eq!(know(&mut p, FIRST + 1, true), 3);
+    p.settle();
+    p.tap(&format!("card-{}", FIRST + 3));
+    p.sees("3 of 5 lines filled.");
+    assert_eq!(know(&mut p, FIRST, true), 4);
+    assert_eq!(know(&mut p, FIRST + 2, true), 5);
+    assert_eq!(know(&mut p, FIRST + 3, true), 5);
+    p.settle();
+    p.sees("Full sun. You own this one.");
+}
+
+#[test]
+fn saves_without_recall_still_load_and_damaged_ones_keep_the_rest() {
+    let start = scores(&[(FIRST, 90)]);
+    let p = Phone::new(saved(&format!("{start}}}")));
+    assert!(p.rt.state.log.len() == 1 && p.rt.state.recall.is_empty() && p.rt.state.asked.is_none());
+    let text = format!(r#"{start},"recall":{{"x":{{"on":1,"right":0,"ever":true}},"20813":{{"on":20815,"right":1,"ever":true}},"20814":{{"on":-1,"right":0,"ever":true}},"20815":7}},"asked":{{"on":20815,"day":20813,"pick":"2"}}}}"#);
+    let p = Phone::new(saved(&text));
+    assert_eq!(p.rt.state.recall.iter().collect::<Vec<_>>(), [(&FIRST, &Recall { on: FIRST + 2, right: 1, ever: true })]);
+    assert!(p.rt.state.log.len() == 1 && p.rt.state.asked.is_none());
+    for bad in ["7", "[]", "null", "\"x\""] { assert_eq!(Phone::new(saved(&format!(r#"{start},"recall":{bad},"asked":{bad}}}"#))).rt.state.log.len(), 1) }
+}
+
+/// A puzzle as it was before there were cards and recall questions.
+fn without_extras(text: &str) -> String {
+    let mut v = rune::rune_json::parse_owned(text).unwrap();
+    v.as_object_mut().unwrap().retain(|(k, _)| !["card", "more", "recall"].contains(&k.as_str()));
+    v.to_string()
+}
+
+#[test]
+fn puzzles_played_before_recall_get_it_and_nothing_else() {
+    let path = store("top-up");
+    DAY.set(FIRST);
+    let mut p = Phone::bare(Prefs::at(&path));
+    p.download(|day| if day == FIRST { Answer::File(without_extras(CASE)) } else { Answer::Failed });
+    p.tap("go");
+    p.finish();
+    assert!(p.rt.state.deck().is_empty());
+    drop(p);
+    DAY.set(FIRST + 1);
+    let mut p = Phone::bare(Prefs::at(&path));
+    // Without a connection it stays as it was, and it's asked for once.
+    let asked = p.download(|_| Answer::Failed);
+    assert!(p.rt.state.puzzle(FIRST).unwrap().recall.is_none() && asked.iter().filter(|d| **d == FIRST).count() <= 1);
+    // The website has changed the rest of the puzzle since then.
+    let site = |day| if day == FIRST { Answer::File(CASE.replacen("\"title\":\"", "\"title\":\"New ", 1)) } else { published(day) };
+    p.s().open();
+    let asked = p.download(site);
+    assert_eq!(asked, [FIRST + 1, FIRST + 2, FIRST + 3, FIRST + 4, FIRST]);
+    let whole = puzzle::read(CASE).unwrap();
+    assert_eq!(**p.rt.state.puzzle(FIRST).unwrap(), whole);
+    assert!(p.rt.state.deck().len() == 1);
+    // It's kept, and not asked for again.
+    p.s().open();
+    assert!(!p.download(published).contains(&FIRST));
+    drop(p);
+    let p = Phone::bare(Prefs::at(&path));
+    assert_eq!(**p.rt.state.puzzle(FIRST).unwrap(), whole);
 }
 
 #[test]

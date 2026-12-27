@@ -50,6 +50,8 @@ pub enum Act {
     Agent(usize),
     /// The card of the pattern played on this day.
     Card(u32),
+    /// One of the choices for the recall question.
+    Recall(u8),
     /// The page to read next.
     Deeper,
 }
@@ -161,6 +163,11 @@ pub fn act(s: &mut Game, act: Act, tx: &mut Tx) {
         Act::Prompt => s.prompt = !s.prompt,
         Act::Agent(i) => if let Some(t) = s.prompt_text() { visit(&format!("{}{}", AGENTS[i].1, encoded(&t)), tx) },
         Act::Card(day) => s.open_card(day),
+        Act::Recall(option) => {
+            let Some(right) = s.answer_recall(option) else { return };
+            buzz(tx, right);
+            say(tx, right_or_not(right));
+        }
         Act::Deeper => {
             let link = if s.screen == Screen::Card { s.card.as_ref().and_then(|x| x.card().more.as_ref()) } else { s.cur.as_ref().and_then(|c| c.p.more.as_ref()) };
             if let Some(link) = link { visit(&link.url, tx) }
@@ -450,6 +457,16 @@ fn code(k: &Look, lines: &[String], hot: Option<usize>) -> El {
         let line = row().px(6.0).py(1.5).radius(6.0);
         if hot == Some(i) { line.fill(k.sun).child(code_line(k, x).color(k.on_sun).shrink()) } else { line.child(code_line(k, x).shrink()) }
     }))
+}
+
+/// How full a pattern's sun is.
+fn fullness(lines: usize) -> String { if lines == 5 { "Full sun. You own this one.".into() } else { format!("{lines} of 5 lines filled.") } }
+/// The front of a pattern card, to tap. The sun in its corner fills up.
+fn front(k: &Look, topic: &str, words: &str, lines: usize, day: u32) -> El {
+    press(row(), Act::Card(day)).label(format!("{topic}. {}", if words.starts_with(&fullness(lines)) { words.to_owned() } else { format!("{} {words}", fullness(lines)) }))
+        .radius(16.0).fill(k.sun).border_sides([0.0, 0.0, 10.0, 0.0], k.disc).pl(16.0).pr(14.0).gap(12.0)
+        .child(col().py(16.0).gap(4.0).grow(1.0).min_w(0.0).child(k.words(topic, 20.0, 700.0, 1.3).color(k.on_sun)).child(k.body(words).color(k.on_sun)))
+        .child(col().self_end().child(sun(k, lines, 66.0, false)))
 }
 
 fn days(n: u32) -> String { if n == 1 { "1 day".into() } else { format!("{n} days") } }

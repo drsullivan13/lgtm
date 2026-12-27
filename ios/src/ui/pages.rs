@@ -59,10 +59,9 @@ pub fn home(s: &Game, k: &Look) -> El {
     let deck = s.deck();
     let cards = (!deck.is_empty()).then(|| k.sides(col()).pt(30.0)
         .child(k.title("Pattern cards", 24.0))
-        .child(k.soft("One for each pattern you’ve played. Keep them handy at work.").mt(4.0).mb(14.0))
+        .child(k.soft("Fill the five lines of each sun: one for every day at 90 or more, and one for every puzzle you still remember later.").mt(4.0).mb(14.0))
         .child(col().gap(10.0).children(deck.iter().map(|x| {
-            press(face(k), Act::Card(x.day)).key(format!("card-{}", x.day)).label(format!("{}. {}", x.p.topic, x.card().say)).padding(16.0)
-                .child(k.words(&x.p.topic, 20.0, 700.0, 1.3).color(k.on_sun)).child(k.body(&x.card().say).color(k.on_sun))
+            front(k, &x.p.topic, &x.card().say, s.filled(&x.p.topic), x.day).key(format!("card-{}", x.day))
         }))));
 
     let all = lessons::all();
@@ -103,15 +102,15 @@ pub fn home(s: &Game, k: &Look) -> El {
     screen(el().h(k.safe[0]).fill(k.sun), col().child(hero).children(week).children(cards).child(library).child(habits).child(foot), None)
 }
 
-/// The front of a pattern card.
-fn face(k: &Look) -> El { col().gap(4.0).radius(16.0).fill(k.sun).border_sides([0.0, 0.0, 10.0, 0.0], k.disc) }
-
 pub fn card(s: &Game, k: &Look) -> El {
     let Some(kept) = &s.card else { return el() };
     let x = kept.card();
+    let lines = s.filled(&kept.p.topic);
     let part = |name: &str, words: &str| col().child(k.bold(name)).child(k.body(words));
     let body = page(k)
-        .child(face(k).px(18.0).pt(22.0).pb(32.0).child(k.h1(&kept.p.topic).color(k.on_sun)).child(k.body(&x.say).color(k.on_sun)))
+        .child(col().gap(4.0).radius(16.0).fill(k.sun).border_sides([0.0, 0.0, 10.0, 0.0], k.disc).px(18.0).pt(22.0).pb(32.0)
+            .child(row().mb(6.0).child(sun(k, lines, 180.0, k.turn != 0)))
+            .child(k.h1(&kept.p.topic).color(k.on_sun)).child(k.body(&x.say).color(k.on_sun)).child(k.bold(fullness(lines)).color(k.on_sun)))
         .child(col().gap(6.0).child(k.title("Reach for it when", 20.0)).children(x.when.iter().map(|t| {
             row().gap(10.0).child(k.body("•").a11y_hidden()).child(k.body(t).grow(1.0).min_w(0.0))
         })))

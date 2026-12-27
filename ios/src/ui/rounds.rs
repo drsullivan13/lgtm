@@ -21,7 +21,7 @@ fn top(k: &Look, title: &str, c: &Play) -> El { bar(k, title, Some((c.m.stage + 
 fn right(s: &Game, i: u8) -> bool { s.just == Some(Just::Right(i)) }
 fn wrong(s: &Game, i: u8) -> bool { s.just == Some(Just::Wrong(i)) }
 /// Pops the right answer, or shakes a wrong one, once.
-fn react(s: &Game, e: El, i: u8) -> El { play(play(e, POP, right(s, i)), SHAKE, wrong(s, i)) }
+pub fn react(s: &Game, e: El, i: u8) -> El { play(play(e, POP, right(s, i)), SHAKE, wrong(s, i)) }
 
 /// The finished code of a library lesson.
 pub fn finished(b: &Build) -> Vec<String> {
@@ -126,10 +126,10 @@ fn build(s: &Game, c: &Play, l: &Build, k: &Look) -> El {
 
 /// The look of one answer: open, picked, right or wrong.
 #[derive(Clone, Copy, PartialEq)]
-enum State { Open, On, Yes, No }
+pub enum State { Open, On, Yes, No }
 
 /// One answer to pick. `after` is what stands behind it.
-fn option(k: &Look, words: El, label: String, state: State, after: &str, off: bool, to: Act) -> El {
+pub fn option(k: &Look, words: El, label: String, state: State, after: &str, off: bool, to: Act) -> El {
     let ink = match state { State::Yes => k.white, State::No => k.soft, _ => k.ink };
     let e = press(row(), to).label(label).disabled(off).a11y_selected(state == State::On).items_center().gap(12.0).min_h(52.0).px(16.0).py(12.0).radius(14.0)
         .child(words.color(ink).grow(1.0).min_w(0.0))

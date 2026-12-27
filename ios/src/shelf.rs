@@ -48,6 +48,12 @@ impl Shelf {
         if self.get(day).is_none_or(|p| **p != puzzle) { self.keep(day, Arc::new(puzzle), text) }
         Ok(())
     }
+    /// Adds a pattern card and a recall question to a puzzle from before they existed.
+    pub fn top_up(&mut self, day: u32, text: &str) {
+        let Some(old) = self.file(day).and_then(|f| std::fs::read_to_string(f).ok()) else { return };
+        let Some(text) = puzzle::topped_up(&old, text) else { return };
+        if let Ok(puzzle) = puzzle::read(&text) { self.keep(day, Arc::new(puzzle), &text) }
+    }
     /// If a day was missed, everyone gets the same lesson from the library.
     pub fn put_spare(&mut self, day: u32) {
         let all = &lessons::all().lessons;

@@ -83,6 +83,7 @@ fn parse(script: &str) -> VecDeque<Step> {
             "race" => Act::Race,
             "copy" => Act::Copy(false),
             "hunt" => Act::Hunt(n()),
+            "recall" => Act::Recall(n()),
             "prompt" => Act::Prompt,
             "card" => Act::Card(crate::today()),
             "pick" => {

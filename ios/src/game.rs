@@ -11,6 +11,7 @@ use rune::Tx;
 use rune::prefs::Prefs;
 use rune::rune_json::{Value, parse_owned};
 use std::cell::Cell;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -112,6 +113,31 @@ pub struct Entry {
     pub moves: Option<Moves>,
 }
 
+impl Entry {
+    /// It was that day's shared puzzle, not a library lesson from before those.
+    fn shared(&self) -> bool { self.moves.as_ref().is_none_or(|m| m.id.is_none()) }
+}
+
+/// How well the player remembers an older puzzle.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Recall {
+    /// The day it was last asked about.
+    pub on: u32,
+    /// Right answers in a row.
+    pub right: u32,
+    /// It was right at least once.
+    pub ever: bool,
+}
+
+/// The one recall question of a day, once it's answered.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Asked {
+    pub on: u32,
+    /// The day of the puzzle it was about.
+    pub day: u32,
+    pub pick: u8,
+}
+
 /// Something that just happened, for the screen to react to once.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Just {
@@ -130,6 +156,11 @@ pub struct Game {
     pub daily: Option<Moves>,
     /// The lesson and score of each run through the library, oldest first.
     pub runs: Vec<(usize, u8)>,
+    /// By the day of the puzzle.
+    pub recall: BTreeMap<u32, Recall>,
+    pub asked: Option<Asked>,
+    /// Older puzzles that still get a card and a recall question, the current one last.
+    topping: Vec<u32>,
     /// The puzzle on screen: today's, a past one, or a practice run, which isn't saved.
     pub cur: Option<Play>,
     pub got: Got,
@@ -293,13 +324,14 @@ impl Game {
     /// `fetch` starts getting the puzzle for a day. What it finds goes to `arrived`.
     pub fn new(prefs: Prefs, clock: fn() -> u32, fetch: Box<dyn Fn(u32)>) -> Game {
         let saved = prefs.get::<String>(SAVE).and_then(|s| parse_owned(&s).ok());
+        let (recall, asked) = saved.as_ref().map(read_recall).unwrap_or_default();
         let (log, daily, runs) = saved.map(|v| read_save(&v)).unwrap_or_default();
         let today = clock();
         let dir = prefs.path().and_then(|p| Some(p.parent()?.join("daily")));
         let played = log.iter().filter(|e: &&Entry| e.moves.as_ref().is_some_and(|m| m.id.is_none())).map(|e| e.day);
-        let shelf = Shelf::open(dir, played.chain(daily.as_ref().map(|m| m.day)).chain(today..=today + AHEAD).collect::<std::collections::BTreeSet<_>>());
+        let shelf = Shelf::open(dir, played.chain(daily.as_ref().map(|m| m.day)).chain(today..=today + AHEAD).collect::<BTreeSet<_>>());
         Game {
-            log, daily, runs, cur: None, got: if shelf.get(today).is_some() { Got::Ready } else { Got::Loading },
+            log, daily, runs, recall, asked, topping: vec![], cur: None, got: if shelf.get(today).is_some() { Got::Ready } else { Got::Loading },
             screen: Screen::Home, visit: 0, turn: 0, frame: 0, size: 0, month: 0, just: None, shared: None, copied: None,
             answers: false, prompt: false, card: None, from_history: false, motion: Motion::default(), calm: Cell::new(false),
             clock, fetch, opened: false, minutes: -1, shown_day: today, prefs, shelf,
@@ -333,6 +365,8 @@ impl Game {
     fn begun(&self, day: u32) -> bool {
         self.shelf.get(day).is_some() && (self.entry(day).is_some() || self.daily.as_ref().is_some_and(|m| m.day == day && m.started()))
     }
+    #[cfg(test)]
+    pub fn stocked(&mut self, day: u32, text: &str) { self.shelf.put(day, text).expect("a good puzzle") }
     /// Gets today's puzzle, then the next few mornings.
     pub fn open(&mut self) {
         let day = self.today();
@@ -345,10 +379,27 @@ impl Game {
         if self.begun(day) { self.next_morning(day) } else { (self.fetch)(day) }
     }
     fn next_morning(&mut self, after: u32) {
-        if after < self.today() + AHEAD { self.want(after + 1) }
+        if after < self.today() + AHEAD { self.want(after + 1) } else { self.top_up() }
+    }
+    /// Puzzles played before cards and recall questions existed get them now.
+    fn top_up(&mut self) {
+        self.topping = self.log.iter().map(|e| e.day).filter(|day| self.shelf.get(*day).is_some_and(|p| matches!(p.kind, Kind::Case(..)) && p.recall.is_none())).collect();
+        self.top_up_next();
+    }
+    fn top_up_next(&self) {
+        if let Some(day) = self.topping.last() { (self.fetch)(*day) }
     }
     /// A download has finished, one way or another.
     pub fn arrived(&mut self, day: u32, answer: Answer) {
+        if self.topping.last() == Some(&day) {
+            self.topping.pop();
+            match answer {
+                Answer::File(text) => self.shelf.top_up(day, &text),
+                Answer::Missing => {}
+                Answer::Failed => self.topping.clear(),
+            }
+            return self.top_up_next();
+        }
         let today = day == self.today();
         // They started while it was loading.
         let playing = self.screen != Screen::Home && self.cur.as_ref().is_some_and(|c| !c.practice && c.m.id.is_none() && c.m.day == day);
@@ -373,7 +424,7 @@ impl Game {
                 self.daily = self.daily.take().filter(|m| m.day != day || m.started());
             }
         }
-        if got == Got::Ready { self.next_morning(day) }
+        if got == Got::Ready { self.next_morning(day) } else if !today { self.top_up() }
     }
     /// The app can stay open overnight, so look for a new day when it comes back.
     pub fn came_back(&mut self) {
@@ -420,7 +471,10 @@ impl Game {
             ("play", e.moves.as_ref().map_or(Value::Null, write_moves)),
         ])).collect();
         let runs = self.runs.iter().map(|(id, score)| numbers(&[*id as u8, *score])).collect();
-        let json = object([("log", Value::Array(log)), ("daily", self.daily.as_ref().map_or(Value::Null, write_moves)), ("runs", Value::Array(runs))]);
+        let whole = |n: u32| Value::from(u64::from(n));
+        let recall = self.recall.iter().map(|(day, r)| (day.to_string(), object([("on", whole(r.on)), ("right", whole(r.right)), ("ever", Value::from(r.ever))]))).collect();
+        let asked = self.asked.map_or(Value::Null, |a| object([("on", whole(a.on)), ("day", whole(a.day)), ("pick", Value::from(a.pick))]));
+        let json = object([("log", Value::Array(log)), ("daily", self.daily.as_ref().map_or(Value::Null, write_moves)), ("runs", Value::Array(runs)), ("recall", Value::Object(recall)), ("asked", asked)]);
         // A failed save shows on the home screen. The game goes on.
         let _ = self.prefs.set(SAVE, &json.to_string());
     }
@@ -636,12 +690,44 @@ impl Game {
     /// One card for each pattern people have played, latest first.
     pub fn deck(&self) -> Vec<Kept> {
         let mut deck: Vec<Kept> = vec![];
-        for e in self.log.iter().rev().filter(|e| e.moves.as_ref().is_none_or(|m| m.id.is_none())) {
+        for e in self.log.iter().rev().filter(|e| e.shared()) {
             let Some(p) = self.shelf.get(e.day).filter(|p| deck.iter().all(|x| x.p.topic != p.topic)) else { continue };
             if let Some(from) = self.shelf.card(&p.topic) { deck.push(Kept { day: e.day, p: p.clone(), from: from.clone() }) }
         }
         deck
     }
+    /// Lines filled on a pattern's sun, out of five: one for each day at 90 or more, and one for each puzzle recalled later.
+    pub fn filled(&self, topic: &str) -> usize {
+        let days = self.log.iter().filter(|e| e.shared() && self.shelf.get(e.day).is_some_and(|p| p.topic == topic && matches!(p.kind, Kind::Case(..))));
+        days.map(|e| usize::from(e.score >= 90) + usize::from(self.recall.get(&e.day).is_some_and(|r| r.ever))).sum::<usize>().min(5)
+    }
+
+    // Recall.
+
+    /// The day of the earlier puzzle to ask about today. Each right answer makes the next wait longer.
+    pub fn due(&self) -> Option<u32> {
+        let today = self.today();
+        if let Some(a) = self.asked.filter(|a| a.on == today) { return Some(a.day) }
+        let late = self.log.iter().filter(|e| e.shared() && e.day < today && self.shelf.get(e.day).is_some_and(|p| p.recall.is_some())).filter_map(|e| {
+            let r = self.recall.get(&e.day);
+            let late = i64::from(today) - i64::from(r.map_or(e.day, |r| r.on)) - i64::from(engine::gap(r.map_or(0, |r| r.right)));
+            (late >= 0).then_some((late, e.day))
+        });
+        late.max_by_key(|(late, day)| (*late, std::cmp::Reverse(*day))).map(|(_, day)| day)
+    }
+    /// One question a day, and one try. The score stays as it is.
+    pub fn answer_recall(&mut self, option: u8) -> Option<bool> {
+        let (today, day) = (self.today(), self.due()?);
+        if self.asked.is_some_and(|a| a.on == today) { return None }
+        let right = option == self.shelf.get(day)?.recall.as_ref()?.answer;
+        let was = self.recall.get(&day).copied().unwrap_or_default();
+        self.asked = Some(Asked { on: today, day, pick: option });
+        self.recall.insert(day, Recall { on: today, right: if right { was.right.saturating_add(1) } else { 0 }, ever: right || was.ever });
+        self.save();
+        self.just = Some(if right { Just::Right(option) } else { Just::Wrong(option) });
+        Some(right)
+    }
+
     pub fn open_card(&mut self, day: u32) {
         let Some(card) = self.deck().into_iter().find(|x| x.day == day) else { return };
         self.card = Some(card);
@@ -834,6 +920,16 @@ fn read_moves(v: &Value) -> Option<Moves> {
     if !mixed(&m.bank, 8) || !mixed(&m.opts, 4) || !m.held.is_sorted_by(|a, b| a < b) { return None }
     m.next = whole("next").flatten().filter(|n| *n < 5 && m.slots[*n].is_none() && !m.locked(*n)).or_else(|| m.next_slot());
     Some(m)
+}
+
+/// Saves from before there were recall questions have neither.
+fn read_recall(v: &Value) -> (BTreeMap<u32, Recall>, Option<Asked>) {
+    let whole = |v: &Value, key: &str| v.get(key)?.as_u64().and_then(|n| u32::try_from(n).ok());
+    let recall = v.get("recall").and_then(Value::as_object).into_iter().flatten().filter_map(|(day, r)| {
+        Some((day.parse().ok()?, Recall { on: whole(r, "on")?, right: whole(r, "right")?, ever: r.get("ever").and_then(Value::as_bool)? }))
+    }).collect();
+    let asked = v.get("asked").and_then(|a| Some(Asked { on: whole(a, "on")?, day: whole(a, "day")?, pick: whole(a, "pick")?.try_into().ok()? }));
+    (recall, asked)
 }
 
 type Saved = (Vec<Entry>, Option<Moves>, Vec<(usize, u8)>);
