@@ -1,5 +1,6 @@
 """Highest value in every window"""
 P = dict(kind='case', more=['cp-algorithms: Minimum queue', 'https://cp-algorithms.com/data_structures/stack_queue_modification.html'], topic='Sliding window', title='The high of the hour', hook='A smooth line on the chart. A rough time for the server.',
+  takeaway=dict(say='Forget what can never matter again.', why='A smaller, older value can’t win anymore, so there’s no reason to keep it. The fastest work is on data you’ve proved you don’t need. The proof is the important part: be sure before you drop it.', where='Old versions in databases, price alerts, routing, and undo steps that nobody can reach.'),
   idea=['Totals are easy to slide: add one, subtract one. A maximum isn’t. When the highest value leaves the window, who’s next? You’d have to look through all of it.',
         'Unless you kept only the values that could still win. If a new one is bigger than an older one, the older one is finished: it’s smaller, and it leaves first.'],
   cue='you need the highest or lowest value in every window',

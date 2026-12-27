@@ -1,6 +1,7 @@
 """Try again, politely"""
 P = dict(
   topic='System design', title='Try again, politely', hook='A retry can finish off a server that’s down.', system=True,
+  takeaway=dict(say='A fix that helps one can hurt all.', why='Trying again right away is smart for one client. When a thousand do it together, they keep the server down. Wait longer each time, add some chance, and give up at some point.', where='Payments, apps that go online again, message queues, and services that call each other.'),
   idea=['When a call times out, trying again often works. But if a thousand clients all try again after one second, the server gets hit by the same wave that knocked it over.',
         'Two fixes work together. Double the longest wait each time, so pressure drops. Then pick a random moment inside that wait, so clients spread out.'],
   cue='many clients depend on something that can fail for a moment',

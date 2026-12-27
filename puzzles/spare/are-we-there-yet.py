@@ -1,6 +1,7 @@
 """Polling without mercy"""
 P = dict(kind='review',
   topic='Load', title='Are we there yet?', hook='The most annoying kid in the back seat is a loop.',
+  takeaway=dict(say='Be a good guest on someone else’s server.', why='A loop that asks as fast as it can works well for one person. With a thousand, it’s an attack you wrote yourself. Always ask how your code behaves when everyone runs it at the same moment.', where='Status pages, chat apps, sync tools, calls to other companies, and phones that reconnect.'),
   idea=['Asking a server “are you done?” is cheap once. In a tight loop, one waiting person turns into hundreds of requests, and a crowd turns into an outage.',
         'Wait a little, then a little longer each time. Short jobs still feel quick, long jobs make few calls, and a limit makes sure the loop ends.'],
   cue='code waits for something it doesn’t control',

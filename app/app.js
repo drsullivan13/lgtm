@@ -58,12 +58,12 @@ const tabled = id => { const r = LESSONS[id].race; return { ...r, a: r.n.map(n =
 /** Downloads the next few mornings, so they also work without a connection. */
 const stock = async () => {
   for (let d = 1; d <= 3; d++) if (await load(today() + d) !== 'ready') break;
-  // Puzzles played before cards and recall questions existed get them now. The puzzle itself stays as it was played.
+  // Puzzles played before cards, recall questions and takeaways existed get them now. The puzzle itself stays as it was played.
   for (const [day, p] of Object.entries(shelf)) {
-    if (p.kind !== 'case' || p.recall || !entry(Number(day))) continue;
+    if (p.takeaway || p.spare || !entry(Number(day))) continue;
     try {
       const r = await fetch(`daily/${iso(Number(day))}.json`, { cache: 'no-cache' }); if (!r.ok) continue;
-      const { card, more, recall } = await r.json(); Object.assign(p, { card, more, recall }); keep(SHELF, shelf);
+      const { card, more, recall, takeaway } = await r.json(); Object.assign(p, { card, more, recall, takeaway }); keep(SHELF, shelf);
     } catch { return; }
   }
 };
@@ -71,6 +71,7 @@ const stock = async () => {
 let cur = null;   // The puzzle on screen: either S.daily or a practice run, which isn't saved.
 let card = null, cardFrom = 'library';  // The pattern card on screen, and the screen it was opened from.
 let view = 'home', frame = 0, shownDay = today(), got = 'loading', month = null, busy = false, held = null;
+let again = false; // The lesson was opened from the result, so it leads back there.
 
 const entry = day => S.log.find(e => e.day === day);
 const content = c => c.practice || c.id !== undefined ? { ...LESSONS[c.id], kind: 'build', topic: UNITS[LESSONS[c.id].unit], race: tabled(c.id) } : shelf[c.day];
@@ -101,6 +102,11 @@ function recallBox() {
     ${done ? `<p><b>${pick === q.a ? 'Still got it.' : 'It slipped.'}</b> ${esc(q.why)} ${pick === q.a ? `You’ll see it again in ${days(engine.gap(S.recall[day].right))}.` : 'You’ll see it again in 2 days.'}</p>` : '<p class="soft">One try. It doesn’t change today’s score.</p>'}</div>`;
 }
 const mini = topic => `<span class="fill" role="img" aria-label="${filled(topic)} of 5 lines filled">${sun(filled(topic))}</span>`;
+/** What to remember from a puzzle: the principle, why it holds, and where it comes up at work. */
+const takeaway = p => `<div class="take"><h2>What to take away</h2>${p.takeaway
+  ? `<p class="say">${esc(p.takeaway.say)}</p><p>${esc(p.takeaway.why)}</p><p><b>Where you’ll meet it:</b> ${esc(p.takeaway.where)}</p>`
+  : `<p>${esc(p.idea[0])}</p><p><b>${p.kind === 'review' ? 'Look for it when' : 'Reach for it when'}</b> ${esc(p.cue)}.</p>`}
+      ${deeper(p)}<button class="more" data-do="review">See the lesson again</button></div>`;
 const deeper = p => p.more ? `<p>Go deeper: <a href="${esc(p.more[1])}" target="_blank" rel="noopener">${esc(p.more[0])}</a></p>` : '';
 const draw = p => p.kind === 'case' ? { hands: [], held: [], sends: [], pick: [null, null, null], verdict: null, hunt: [] } : { find: [], sends: [], pick: [null, null, null], verdict: null, hunt: [] };
 function begin(id) {
@@ -203,13 +209,14 @@ const played = S.log.filter(e => e.day >= FIRST).length, cards = deck().size;
     const now = new Date(today() * 864e5); month ??= now.getUTCFullYear() * 12 + now.getUTCMonth();
     const y = Math.floor(month / 12), m = month % 12, from = Date.UTC(y, m, 1) / 864e5, len = new Date(Date.UTC(y, m + 1, 0)).getUTCDate(), pad = new Date(from * 864e5).getUTCDay();
     const steps = [[100, 100, '100'], [80, 99, '80s and 90s'], [60, 79, '60s and 70s'], [40, 59, '40s and 50s'], [0, 39, 'Under 40']].map(([lo, hi, name]) => [name, all.filter(e => e.score >= lo && e.score <= hi).length]);
-    const most = Math.max(1, ...steps.map(s => s[1]));
+    const most = Math.max(1, ...steps.map(s => s[1])), learned = all.filter(e => shelf[e.day]?.takeaway).slice(-5).reverse();
     return `${bar('History')}<div class="wrap page"><h1 tabindex="-1" class="ask">${all.length ? `${all.length === 1 ? 'One puzzle' : `${all.length} puzzles`} played` : 'Nothing here yet'}</h1>
       <dl class="stats"><div><dd>${mean}</dd><dt>Average</dt></div><div><dd>${streak()}</dd><dt>Streak</dt></div><div><dd>${S.log.length ? engine.bestStreak(allDays()) : 0}</dd><dt>Best streak</dt></div></dl>
       <div class="cal"><div class="turn"><button data-do="month" data-v="-1" ${from <= FIRST ? 'disabled' : ''}>Earlier</button><b>${date(from, { month: 'long', year: 'numeric' })}</b><button data-do="month" data-v="1" ${from + len > today() ? 'disabled' : ''}>Later</button></div>
         <div class="grid">${['S', 'M', 'T', 'W', 'T', 'F', 'S'].map(d => `<span class="soft" aria-hidden="true">${d}</span>`).join('')}${'<span></span>'.repeat(pad)}${Array.from({ length: len }, (_, i) => cell(from + i, i + 1)).join('')}</div></div>
+      ${learned.length ? `<div><h2>What you’ve learned</h2><ul class="learned">${learned.map(e => `<li><button data-do="result" data-v="${e.day}"><b>${esc(shelf[e.day].takeaway.say)}</b><span class="soft">${esc(shelf[e.day].title)}, ${date(e.day, { month: 'short', day: 'numeric' })}</span></button></li>`).join('')}</ul></div>` : ''}
       <h2>Your scores</h2><div class="spread">${steps.map(([name, n]) => `<div><span>${name}</span><i style="--w:${n / most}"></i><b>${n}</b></div>`).join('')}</div>
-      <p class="soft">Tap a day to see your result and the answers. Each puzzle can be played once, on its own day.</p></div>${keepIt()}${whereSaved()}`;
+      <p class="soft">Tap a day to see its lesson, your result and the answers. Each puzzle can be played once, on its own day.</p></div>${keepIt()}${whereSaved()}`;
   },
 
   lesson() {
@@ -217,7 +224,7 @@ const played = S.log.filter(e => e.day >= FIRST).length, cards = deck().size;
     return `${bar(esc(p.topic))}<div class="wrap page"><h1 tabindex="-1">${esc(p.title)}</h1><p>${esc(p.idea[0])}</p>
       <div class="pic"><div class="cells ${f.tree ? 'tree' : ''}" style="--n:${n};--w:${n > 4 ? 62 : f.g ? 58 : 96}px">${f.c.map((x, i) => `<div class="cell ${f.m[i] === '#' ? 'x' : f.m[i]}"><b>${esc(x)}</b>${p.viz.some(v => v.p) ? `<small>${esc(f.p?.[i] ?? '')}</small>` : ''}</div>`).join('')}</div>
       <p>${esc(f.t)}</p><div class="turn"><button data-do="frame" data-v="-1" ${frame ? '' : 'disabled'}>Back</button><span class="soft">${frame + 1} of ${p.viz.length}</span><button data-do="frame" data-v="1" ${frame < p.viz.length - 1 ? '' : 'disabled'}>Next</button></div></div>
-      <p>${esc(p.idea[1])}</p><p><b>${p.kind === 'review' ? 'Look for it when' : 'Reach for it when'}</b> ${esc(p.cue)}.</p>${deeper(p)}</div>${dock(started(cur) ? 'Back to the puzzle' : 'Start the puzzle', 'play')}`;
+      <p>${esc(p.idea[1])}</p><p><b>${p.kind === 'review' ? 'Look for it when' : 'Reach for it when'}</b> ${esc(p.cue)}.</p>${deeper(p)}</div>${again ? dock('Back to your result', 'back') : dock(started(cur) ? 'Back to the puzzle' : 'Start the puzzle', 'play')}`;
   },
 
   card() {
@@ -252,7 +259,7 @@ const played = S.log.filter(e => e.day >= FIRST).length, cards = deck().size;
     const title = c.practice ? 'Practice result' : c.day < FIRST ? 'Before puzzle 1' : `${NAME} #${no(c.day)}`;
     return `${bar(title)}<div class="total ${bug ? 'bug' : ''}"><div class="wrap">${sun(litFor(total), 'rise')}<div class="big" data-count="${total}">${total}</div><h1 tabindex="-1">${verdictFor(total, bug)}</h1>
       <p>${esc(p.title)}${c.practice ? '. Practice doesn’t change your streak.' : now && run > 1 ? `, and ${days(run)} in a row` : ''}</p></div></div>
-      <div class="wrap page"><div class="share"><p>${esc(shareText())}</p><div class="go">${navigator.share ? '<button class="btn" data-do="send">Share</button>' : ''}<button class="btn ${navigator.share ? 'line' : ''}" data-do="copy">Copy</button></div></div>
+      <div class="wrap page">${takeaway(p)}<div class="share"><p>${esc(shareText())}</p><div class="go">${navigator.share ? '<button class="btn" data-do="send">Share</button>' : ''}<button class="btn ${navigator.share ? 'line' : ''}" data-do="copy">Copy</button></div></div>
       <div class="note"><h2>How it went</h2><ul class="rounds">${went(c, p).map(([name, ok, words]) => `<li class="${ok ? 'ok' : 'bad'}"><i aria-hidden="true">${ok ? '✓' : '×'}</i><b>${name}</b><span>${words}</span></li>`).join('')}</ul></div>
       ${!c.practice && now ? recallBox() : ''}
       ${toAgent(p)}
@@ -267,7 +274,7 @@ const played = S.log.filter(e => e.day >= FIRST).length, cards = deck().size;
 let doors = null;   // The logins people can choose from: a list, 'loading', or null when they didn't load.
 let trouble = '';   // What went wrong with an account, in words.
 let saving = '';    // 'busy', 'failed', or '' when everything is in the account.
-let synced = 0, again = false; // When it last saved, and whether something changed since.
+let synced = 0, stale = false; // When it last saved, and whether something changed since.
 const keepIt = () => !account.ready || account.user() || S.owner ? '' : `<section><div class="wrap"><h2>Keep your progress</h2><p class="soft">Your history and pattern cards are saved in this browser. Log in to see them on your other devices too.</p><button class="btn line login" data-do="account">Log in</button></div></section>`;
 const whereSaved = () => {
   const me = account.user();
@@ -283,8 +290,8 @@ const refresh = () => { if (['home', 'library', 'history', 'account'].includes(v
 /** Saves to the account and gets what other devices have saved. Does nothing without a login. */
 async function sync() {
   if (!account.user()) return;
-  if (saving === 'busy') { again = true; return; }
-  saving = 'busy'; synced = Date.now(); again = false;
+  if (saving === 'busy') { stale = true; return; }
+  saving = 'busy'; synced = Date.now(); stale = false;
   try {
     const changed = await account.sync(S, save);
     saving = '';
@@ -294,7 +301,7 @@ async function sync() {
   const missing = S.log.filter(e => e.id === undefined && !shelf[e.day]);
   for (const e of missing) await load(e.day);
   if (missing.length) refresh();
-  if (again) sync();
+  if (stale) sync();
 }
 
 // One short hint per round, only on the first daily puzzle someone ever plays.
@@ -572,6 +579,7 @@ function settled() {
 const acts = {
   /** Close goes back to where people came from: the library for a card or a lesson from it, or else the main page. */
   home() {
+    if (view === 'lesson' && again) return acts.back();
     const from = view === 'card' ? cardFrom : cur?.practice && ['lesson', 'play', 'result'].includes(view) ? 'library' : 'home';
     held = null; show(from, -1);
   },
@@ -606,9 +614,11 @@ const acts = {
   history() { if (view === 'home') month = null; held = null; show('history', view === 'result' ? -1 : 1); },
   month(v) { month += v; show('history', 0); app.querySelector(`[data-do=month][data-v="${v}"]:enabled, [data-do=month]:enabled`)?.focus({ preventScroll: true }); },
   again() { got = 'loading'; show('home', 0); open(); },
-  lesson() { begin(); frame = 0; show('lesson'); },
+  lesson() { begin(); frame = 0; again = false; show('lesson'); },
+  review() { frame = 0; again = true; show('lesson'); },
+  back() { again = false; show('result', -1); },
   daily() { begin(); show('play'); },
-  practice(v) { if (cur?.practice && cur.id === v && !cur.done) { frame = 0; return show('lesson'); } begin(v); frame = 0; show('lesson'); },
+  practice(v) { again = false; if (cur?.practice && cur.id === v && !cur.done) { frame = 0; return show('lesson'); } begin(v); frame = 0; show('lesson'); },
   play() { show('play'); },
   result(day) { const e = entry(day); if (!e || !e.play && e.id === undefined) return; held = view === 'history' ? 'history' : null; cur = { ...e.play, day, practice: false, ...(e.id === undefined ? {} : { id: e.id }) }; show('result'); countUp(); },
   frame(v) { frame += v; show('lesson', 0); app.querySelector(`[data-do=frame][data-v="${v}"]:enabled, [data-do=frame]:enabled`)?.focus({ preventScroll: true }); say(content(cur).viz[frame].t); pop('.cell', 'pop'); },

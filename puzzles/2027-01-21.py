@@ -1,5 +1,6 @@
 """A cache with a limit: drop the least recently used"""
 P = dict(kind='case', topic='Hashing', title='It never forgets', hook='The map got faster every day. Then the phone gave up.', system=True, more=['Python: OrderedDict, with an LRU cache', 'https://docs.python.org/3/library/collections.html#collections.OrderedDict'],
+  takeaway=dict(say='Speed is bought with memory, so set a budget.', why='A cache isn’t free. Without a limit, it trades a slow app for one that crashes. Decide how much it may use and what goes first when it’s full. Then a busy day costs the same as a quiet one.', where='Browsers, image loaders, databases, content networks and connection pools.'),
   idea=['A cache keeps answers so you don’t have to work them out again. That’s a trade: memory for time. Without a limit, it’s a trade you lose in the end. So set a limit, and choose what to throw out.',
         'A good guess: what you haven’t used for the longest time, you won’t miss. Keep the entries in order of use. When one is used, move it to the back. When it’s full, drop the one at the front.'],
   cue='you keep results to save time, and there’s no end to them',

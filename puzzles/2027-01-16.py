@@ -1,5 +1,6 @@
 """The k-th smallest gap: halve the answer, count with a window"""
 P = dict(kind='case', topic='Binary search', title='A fair match', hook='You lost 11 to 0. Again. The app calls it “close”.',
+  takeaway=dict(say='Turn the question around when the answers don’t fit in memory.', why='“What’s the 1,000th gap?” needs every pair. “How many gaps are below 6?” needs one walk. The same facts can be cheap to count and impossible to list. Try the question backward before you buy memory.', where='Percentiles in monitoring, rankings, reports on huge tables, and fair matchmaking.'),
   idea=['A game wants to know: if you pair everyone with everyone, how big is the 1,000th smallest gap in rating? Listing all the pairs is out of the question. But you can turn it around.',
         'Pick a gap and count how many pairs are at most that far apart. Too few? The answer is bigger. Enough? It’s this or smaller. And in a sorted list, one walk with a window counts them all.'],
   cue='finding the answer is hard, but checking a guess is easy',

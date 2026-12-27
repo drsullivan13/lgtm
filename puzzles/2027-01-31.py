@@ -1,6 +1,7 @@
 """A fair shuffle"""
 P = dict(
   topic='Randomness', title='Shuffle, but fairly', hook='Why is it always the same song first?',
+  takeaway=dict(say='Looking right isn’t the same as being right.', why='A bad shuffle looks just as random as a good one. Some bugs can’t be seen in one result, only in many. For those, decide what you’d expect over thousands of runs, and check that.', where='A/B tests, sampling, random IDs, load balancing, and answers from AI models.'), more=['Mike Bostock: Fisher–Yates shuffle', 'https://bost.ocks.org/mike/shuffle/'],
   idea=['A fair shuffle is like drawing from a hat. Pick any card that’s left, put it at the end, and don’t touch it again. Then pick from the rest, until one is left.',
         'The part to get right is “any card that’s left”. That includes the last one, which may stay where it is. And it leaves out the ones that are already placed. Get either wrong, and it looks random, but it isn’t.'],
   cue='you need a random order in which every result is equally likely',

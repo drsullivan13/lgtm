@@ -1,6 +1,7 @@
 """Chairs for the party"""
 P = dict(
   topic='Heaps', title='Chairs for the party', hook='Guests come and go. How many seats do you need?',
+  takeaway=dict(say='Size things for the peak, not for the total.', why='A hundred guests don’t need a hundred chairs if they don’t all come at once. What matters is how many are there at the same time. That number is often much smaller, and much cheaper.', where='Servers, database connections, meeting rooms, licenses and delivery drivers.'),
   idea=['Go through guests in the order they arrive. When one walks in, the only seat worth checking is the one that frees up first. If that guest has left, reuse the chair. If not, nobody else has left either.',
         'A heap keeps the earliest leaving time on top, so that check is instant. The number of chairs only grows when every seat is taken.'],
   cue='you keep asking which one finishes first',

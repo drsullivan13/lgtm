@@ -1,6 +1,7 @@
 """Buy low, sell later"""
 P = dict(
   topic='One pass', title='Buy low, sell later', hook='The best trade, without trying them all.',
+  takeaway=dict(say='Keep the one fact you need, not the whole past.', why='To know today’s best trade, you only need the lowest price so far. When one small summary can stand in for all the data, you can handle a stream of any length with the same bit of memory.', where='Live dashboards, sensors, running totals, and jobs that read files too big for memory.'),
   idea=['Walk through the days once. Whatever today’s price is, the best day to have bought is the cheapest one before it, so that’s the only thing to remember.',
         'The order inside the loop matters. Sell at today’s price first, then let today count as a day to buy. Swap them and you could buy and sell on the same day.'],
   cue='each step only needs the best thing seen so far',

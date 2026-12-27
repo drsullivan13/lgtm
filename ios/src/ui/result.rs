@@ -4,7 +4,7 @@ use super::rounds::{State, finished, option, react};
 use super::*;
 use crate::dates::{self, no};
 use crate::game::Play;
-use crate::puzzle::{Kind, Reply};
+use crate::puzzle::{Kind, Puzzle, Reply};
 use rune::{LoopSpec, Span};
 
 pub fn result(s: &Game, c: &Play, k: &Look) -> El {
@@ -20,7 +20,7 @@ pub fn result(s: &Game, c: &Play, k: &Look) -> El {
         .child(k.title(c.verdict(), (k.vw * 0.07).clamp(26.0, 36.0)).color(k.on_sun).align(Align::Center).key("verdict"))
         .child(k.body(format!("{}{after}", p.title)).color(k.on_sun).align(Align::Center).mt(6.0).key("played"));
     let share = col().fill(k.boxed).corners([22.0, 22.0, 22.0, 6.0]).padding(18.0).gap(16.0)
-        .child(k.words(s.share_text().unwrap_or_default(), 18.0, 400.0, 1.45).key("bubble"))
+        .child(k.words(s.share_text().unwrap_or_default(), 18.0, 400.0, 1.45).wrap_anywhere().key("bubble"))
         .child(row().gap(10.0)
             .child(k.button("Share", Act::Share(false), k.ink, k.bg).key("share").grow(1.0).flex_basis(0.0))
             .child(k.outline(if s.copied == Some(false) { "Copied. Go paste it" } else { "Copy" }, Act::Copy(false), k.ink).key("copy").grow(1.0).flex_basis(0.0)))
@@ -41,7 +41,7 @@ pub fn result(s: &Game, c: &Play, k: &Look) -> El {
     let details = col().fill(k.boxed).radius(16.0).padding(8.0)
         .child(opener(k, "See the answers", s.answers, Act::Answers, k.ink).key("answers").px(8.0)).children(s.answers.then(|| answers(c, k).px(8.0).pb(8.0)));
     let left = dates::minutes_left();
-    let body = page(k).child(share).child(went).children(today.then(|| recall(s, k)).flatten()).child(to_agent(s, k, &p.tip)).children(card).child(details)
+    let body = page(k).child(takeaway(p, k)).child(share).child(went).children(today.then(|| recall(s, k)).flatten()).child(to_agent(s, k, &p.tip)).children(card).child(details)
         .children(today.then(|| settings::offer(s, k)).flatten())
         .children(today.then(|| {
             let start = format!("Puzzle {} arrives in {} h {} min", no(day) + 1, left / 60, left % 60);
@@ -56,6 +56,20 @@ pub fn result(s: &Game, c: &Play, k: &Look) -> El {
         .child(k.outline("Done", Act::Done, k.ink).key("done"))
         .pb(24.0 + k.safe[2]);
     screen(bar(k, &title, None), col().child(head).child(body), None)
+}
+
+/// The principle to keep, before anything about the score. Lessons from the library have none, so they show their idea.
+fn takeaway(p: &Puzzle, k: &Look) -> El {
+    let top = col().gap(10.0).key("takeaway").child(k.words("What to take away", 17.0, 700.0, 1.4).color(k.soft).role("heading"));
+    let words = match &p.takeaway {
+        Some(t) => {
+            let lead = "Where you’ll meet it:";
+            top.child(k.words(&t.say, 26.0, 800.0, 1.2)).child(k.body(&t.why))
+                .child(k.body(format!("{lead} {}", t.place)).spans(vec![Span::new(0, lead.len()).weight(700.0)]))
+        }
+        None => top.child(k.body(&p.idea[0])).child(cue(k, p)),
+    };
+    words.children(p.more.as_ref().map(|m| deeper(k, m))).child(k.link("See the lesson again", Act::Review, k.ink).key("review").self_start())
 }
 
 /// One quick question about an older puzzle.

@@ -1,5 +1,6 @@
 """Three groups, in place"""
 P = dict(kind='case', topic='Two pointers', title='Three inks', hook='The poster is 400 MB. The printer has other plans.',
+  takeaway=dict(say='A copy is a decision, not a default.', why='Building a new list is easy and often right. But it needs room for both, just when the data is biggest. In place saves memory and destroys the original, so choose on purpose, and say which one you want.', where='Image tools, imports of large files, phones with little memory, and big database updates.'),
   idea=['You want light dots first, then medium, then dark, without a second list. Three markers do it: light ends here, dark starts there, and one finger reads what’s in between.',
         'Light? Swap it to the light end. Dark? Swap it to the dark end, and don’t move on: the dot you got back hasn’t been read yet. Medium stays put. When the finger meets the dark part, you’re done.'],
   cue='you sort into two or three groups and memory is tight',

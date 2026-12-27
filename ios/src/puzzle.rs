@@ -31,6 +31,17 @@ pub struct Puzzle {
     pub more: Option<Link>,
     /// A quick question for a later day.
     pub recall: Option<Question>,
+    /// The principle behind the puzzle, for work beyond it.
+    pub takeaway: Option<Takeaway>,
+}
+
+/// What to remember from a puzzle once it's done.
+#[derive(Debug, PartialEq)]
+pub struct Takeaway {
+    pub say: String,
+    pub why: String,
+    /// Real systems that use it.
+    pub place: String,
 }
 
 /// The pattern on one card, to use at work.
@@ -196,7 +207,7 @@ pub fn read(text: &str) -> Result<Puzzle, Bad> {
 pub fn topped_up(old: &str, new: &str) -> Option<String> {
     let (mut old, new) = (parse_owned(old).ok()?, parse_owned(new).ok()?);
     let entries = old.as_object_mut()?;
-    for key in ["card", "more", "recall"] {
+    for key in ["card", "more", "recall", "takeaway"] {
         let Some(value) = new.get(key) else { continue };
         entries.retain(|(k, _)| k != key);
         entries.push((key.to_owned(), value.clone()));
@@ -241,6 +252,7 @@ fn build(v: &Value, kind: &str, topic: String, work: [Vec<u64>; 2]) -> Option<Pu
         card: v.get("card").and_then(card),
         more: v.get("more").and_then(link),
         recall: v.get("recall").and_then(|x| question(x, strings(x, "o", 3..=3)?)),
+        takeaway: v.get("takeaway").and_then(|x| Some(Takeaway { say: string(x, "say")?, why: string(x, "why")?, place: string(x, "where")? })),
         kind: match kind {
             "build" => Kind::Build(lines(v, steer)?),
             "review" => Kind::Review(pull(v.get("pr")?)?, reply(v, steer)?),

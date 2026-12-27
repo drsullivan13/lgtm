@@ -1,5 +1,6 @@
 """Recursion depth: use your own stack"""
 P = dict(kind='case', topic='Stacks and queues', title='Reply to a reply to a…', hook='Two people argued about butter for 3,000 comments.',
+  takeaway=dict(say='Know the limits you didn’t choose.', why='Nobody wrote “at most 1,000 replies”. The language did. Hidden limits stay quiet until real data finds them. Move the work to where you control the limit, or set your own, with a clear message.', where='Upload sizes, open files, timeouts, address lengths, and how many connections you get.'),
   idea=['When a function calls itself, the computer puts the unfinished call on a stack and starts the new one. That stack is small. Go a few thousand calls deep, and the program stops.',
         'You can keep the stack yourself, as a normal list. Take the top comment off, show it, and put its replies on top. It’s the same order, but now it holds only what’s left to do, in memory that you have plenty of.'],
   cue='things are inside things, and nobody promised how deep',

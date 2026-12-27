@@ -1,5 +1,6 @@
 """Merge new items into a sorted list from the back"""
 P = dict(kind='case', topic='Two pointers', title='Back from vacation', hook='Two weeks offline. Your phone has some catching up to do.', system=True,
+  takeaway=dict(say='Do the work in the order that never undoes itself.', why='From the front, each insert moves what you just placed. From the back, everything lands once. The steps are the same, and only the order changed. Look for the order in which nothing has to move twice.', where='Data migrations, deploys, layout on a page, and deleting items while you go through a list.'),
   idea=['Putting one item into the middle of a list isn’t free. Everything after it has to move over. Do that for each new item, and the same old items move again and again.',
         'So fill the list from the back. Make room at the end, compare the last old item with the last new one, and put the later one in the last free spot. Each item moves once, straight to its final place.'],
   cue='you merge into a list that you also want to keep',

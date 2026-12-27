@@ -1,5 +1,6 @@
 """A table of sorted lists: value at a point in time"""
 P = dict(kind='case', topic='Hashing', title='What did milk cost?', hook='A customer says it was cheaper in March. Prove it.',
+  takeaway=dict(say='Match the structure to the question.', why='A table is great for “which one?” and useless for “what was it before?”. No structure is best at everything. List the questions you’ll ask most often, then choose. Two simple ones together are fine.', where='Price history, permissions over time, version control, and picking database indexes.'),
   idea=['You want the price of one product on one day. That’s two questions, and they need two tools. Which product? That’s an exact match, so a table finds it in one look.',
         'Which price? You rarely ask for the very day it changed. You want the last change up to that day. A table can’t do “the last one before”. But the changes are in order, and you know what to do with a sorted list.'],
   cue='you look up one thing exactly, and another by “the latest before”',

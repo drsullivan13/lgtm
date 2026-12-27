@@ -1,5 +1,6 @@
 """Longest run of consecutive numbers in an unsorted list"""
 P = dict(kind='case', topic='Hashing', title='Got, got, need', hook='A box of 40,000 stickers, and a very loud argument.',
+  takeaway=dict(say='It’s the shape of the data that hurts, not only its size.', why='Two boxes with 2,000 stickers took 1 ms and 0.2 s. Averages hide that. Find the shape that’s worst for your code, and ask if a real customer could look like that. One usually does.', where='Accounts with one huge folder, celebrities on social apps, and text with no spaces.'),
   idea=['You want the longest run of numbers without a gap, like 6, 7, 8, 9. The stickers are in no order at all. Put the numbers in a set, and “do I have 7?” is one look.',
         'From each number, you could walk up until one is missing. But then the same run gets walked again and again. So only walk from where a run starts. How do you know it’s a start? The number before it isn’t there.'],
   cue='you look for things that follow each other, in a list with no order',

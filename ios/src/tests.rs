@@ -6,6 +6,7 @@ use crate::dates::{FIRST, iso};
 use crate::game::{Asked, Game, Got, Just, Recall, Screen, commas, verdict};
 use crate::lessons;
 use crate::puzzle::{self, Bad, Kind, Puzzle};
+use crate::remind::Says;
 use crate::shelf::Answer;
 use rune::prefs::Prefs;
 use rune::{Env, Runtime};
@@ -337,6 +338,11 @@ fn a_streak_history_and_past_results() {
     assert!(text.starts_with("👍 LGTM #2 ") && !text.contains("in a row"), "{text}");
     p.tap("done");
     assert_eq!(p.rt.state.screen, Screen::History);
+    p.sees("What you’ve learned");
+    p.tap(&format!("learned-{FIRST}"));
+    assert_eq!((p.rt.state.screen, p.rt.state.cur.as_ref().unwrap().m.day), (Screen::Result, FIRST));
+    p.tap("done");
+    assert_eq!(p.rt.state.screen, Screen::History);
     // December is the first month, and January hasn't come.
     p.tap("forward");
     p.tap("back");
@@ -348,6 +354,58 @@ fn a_streak_history_and_past_results() {
     p.sees("January 2027");
     p.tap("back");
     p.sees("December 2026");
+}
+
+#[test]
+fn a_past_result_starts_with_what_to_take_away() {
+    let mut p = Phone::new(Prefs::memory());
+    DAY.set(FIRST);
+    p.s().came_back();
+    p.download(published);
+    p.tap("go");
+    p.finish();
+    p.tap("done");
+    p.tap("history");
+    p.tap(&format!("day-{FIRST}"));
+    let q = p.puzzle();
+    let t = q.takeaway.as_ref().unwrap();
+    for words in [&t.say, &t.why, &t.place] { p.sees(words) }
+    // It comes after the score, and before everything else.
+    let y = |p: &Phone, key: &str| p.find(key).unwrap()[1];
+    assert!(y(&p, "score") < y(&p, "takeaway") && y(&p, "takeaway") < y(&p, "bubble") && y(&p, "bubble") < y(&p, "answers"));
+    // The lesson leads back to the result, and the result still leads back to the history.
+    for back in ["next", "close"] {
+        p.tap("review");
+        assert_eq!((p.rt.state.screen, p.rt.state.frame), (Screen::Lesson, 0));
+        p.sees("Back to your result");
+        p.tap(back);
+        assert_eq!(p.rt.state.screen, Screen::Result);
+    }
+    assert_eq!(p.rt.state.entry(FIRST).unwrap().score, 100);
+    p.tap("done");
+    assert_eq!(p.rt.state.screen, Screen::History);
+}
+
+#[test]
+fn a_puzzle_without_a_takeaway_shows_its_idea() {
+    // A day with no puzzle gets a lesson from the library, which has no takeaway and is never asked for again.
+    DAY.set(FIRST);
+    let mut p = Phone::bare(Prefs::memory());
+    p.download(|_| Answer::Missing);
+    p.tap("go");
+    p.finish();
+    let q = p.puzzle();
+    assert!(q.takeaway.is_none());
+    p.sees("What to take away");
+    p.sees(&q.idea[0]);
+    p.sees("See the lesson again");
+    p.tap("done");
+    p.tap("history");
+    assert!(!p.words().contains("What you’ve learned"));
+    p.s().open();
+    assert!(!p.download(published).contains(&FIRST));
+    // Half a takeaway is left out.
+    assert!(puzzle::read(&CASE.replacen("\"where\"", "\"were\"", 1)).unwrap().takeaway.is_none());
 }
 
 #[test]
@@ -1097,10 +1155,10 @@ fn saves_without_recall_still_load_and_damaged_ones_keep_the_rest() {
     for bad in ["7", "[]", "null", "\"x\""] { assert_eq!(Phone::new(saved(&format!(r#"{start},"recall":{bad},"asked":{bad}}}"#))).rt.state.log.len(), 1) }
 }
 
-/// A puzzle as it was before there were cards and recall questions.
+/// A puzzle as it was before there were cards, recall questions and takeaways.
 fn without_extras(text: &str) -> String {
     let mut v = rune::rune_json::parse_owned(text).unwrap();
-    v.as_object_mut().unwrap().retain(|(k, _)| !["card", "more", "recall"].contains(&k.as_str()));
+    v.as_object_mut().unwrap().retain(|(k, _)| !["card", "more", "recall", "takeaway"].contains(&k.as_str()));
     v.to_string()
 }
 
@@ -1178,12 +1236,12 @@ fn the_reminder_is_offered_once_and_skips_days_that_were_played() {
     assert_eq!(bells[12].body, "LGTM #14 is waiting for you.");
 
     // The phone said no.
-    p.s().rang(false);
+    p.s().rang(Says::Refused);
     p.settle();
     p.sees("No reminder yet");
     p.tap("change");
     p.sees("Notifications are off for LGTM on this phone");
-    p.s().rang(true);
+    p.s().rang(Says::Allowed);
     p.settle();
     p.sees("8:00 AM");
     p.tap("sooner");
@@ -1209,6 +1267,24 @@ fn the_reminder_is_offered_once_and_skips_days_that_were_played() {
     p.sees("Turn it on");
     drop(p);
     assert_eq!(Phone::new(Prefs::at(&path)).rt.state.reminder, Choice::Off);
+}
+
+#[test]
+fn a_reminder_waits_for_the_phone_to_ask() {
+    use crate::remind::Choice;
+    let mut p = Phone::new(Prefs::memory());
+    p.s().settings();
+    p.s().remind(true);
+    p.s().rang(Says::Waiting);
+    p.settle();
+    p.sees("Every day at");
+    assert!(!p.words().contains("Notifications are off"), "they haven't answered yet");
+    p.s().rang(Says::Unasked);
+    p.settle();
+    p.sees("Turn it on");
+    p.s().remind(false);
+    p.s().rang(Says::Unasked);
+    assert_eq!(p.rt.state.reminder, Choice::Off, "no thanks still stands");
 }
 
 #[test]
@@ -1262,7 +1338,7 @@ fn settings_privacy_and_credits() {
         fits(&mut p, width, "settings");
         p.s().remind(true);
         fits(&mut p, width, "settings, reminder on");
-        p.s().rang(false);
+        p.s().rang(Says::Refused);
         fits(&mut p, width, "settings, refused");
         p.sees("Privacy policy");
         p.sees("Support");
@@ -1277,6 +1353,40 @@ fn settings_privacy_and_credits() {
         p.tap("close");
         assert_eq!(p.rt.state.screen, Screen::Library);
     }
+}
+
+#[test]
+fn the_largest_text_fits_the_narrowest_phone() {
+    let phone = |prefs| {
+        let mut p = Phone::sized(prefs, (320.0, 568.0));
+        p.rt.set_system_text_scale(3.0);
+        p
+    };
+    for text in [CASE, BUILD, REVIEW] {
+        let mut p = phone(Prefs::memory());
+        p.s().arrived(FIRST, Answer::File(text.to_owned()));
+        tour(&mut p, |p, at| fits(p, 320.0, &format!("large text, {at}")));
+    }
+    // The list of lessons in the history, on the same phone.
+    let mut p = phone(Prefs::memory());
+    p.download(published);
+    p.s().play_daily();
+    p.finish();
+    p.s().history();
+    fits(&mut p, 320.0, "large text, history with a lesson");
+    assert!(p.find(&format!("learned-{FIRST}")).is_some());
+    p.s().result(FIRST);
+    p.s().review();
+    fits(&mut p, 320.0, "large text, lesson again");
+    let mut p = phone(saved(&format!("{}}}", scores(&[(FIRST, 90)]))));
+    p.download(published);
+    for (name, go) in [("home", Game::close as fn(&mut Game)), ("library", Game::library), ("history", Game::history), ("settings", Game::settings), ("credits", Game::credits)] {
+        go(p.s());
+        fits(&mut p, 320.0, &format!("large text, {name}"));
+    }
+    p.s().settings();
+    p.s().remind(true);
+    fits(&mut p, 320.0, "large text, reminder on");
 }
 
 #[test]

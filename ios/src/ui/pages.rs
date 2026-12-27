@@ -5,7 +5,6 @@ use crate::dates::{self, no};
 use crate::game::{Got, Play};
 use crate::lessons;
 use crate::puzzle::{Frame, Kind};
-use rune::Span;
 
 pub fn home(s: &Game, k: &Look) -> El {
     let (day, run) = (s.today(), s.streak());
@@ -161,7 +160,9 @@ fn turner(k: &Look, back: (&'static str, Act, bool), middle: El, on: (&'static s
         let e = if end { e.justify_end() } else { e };
         e.child(k.bold(label))
     };
-    row().justify_between().items_center().child(button("back", back, false)).child(middle).child(button("forward", on, true))
+    // The middle wraps when the text is large.
+    let middle = middle.align(Align::Center).shrink().min_w(0.0);
+    row().justify_between().items_center().gap(6.0).justify_between().items_center().child(button("back", back, false)).child(middle).child(button("forward", on, true))
 }
 
 pub fn history(s: &Game, k: &Look) -> El {
@@ -192,9 +193,16 @@ pub fn history(s: &Game, k: &Look) -> El {
         .child(k.body(name).w(label))
         .child(el().w(track).h(20.0).radius(6.0).fill(k.boxed).child(el().h(20.0).radius(6.0).w(track * n as f32 / most).fill(k.hit)))
         .child(k.bold(n.to_string()))));
-    let body = page(k).child(k.ask(title)).child(stats).child(calendar)
+    let learned = s.learned();
+    let learned = (!learned.is_empty()).then(|| col().child(k.title("What you’ve learned", 24.0).mb(8.0)).children(learned.into_iter().filter_map(|(day, p)| {
+        let say = &p.takeaway.as_ref()?.say;
+        let from = format!("{}, {}", p.title, dates::month_and_day(day));
+        Some(press(col(), Act::Result(day)).key(format!("learned-{day}")).label(format!("{say} {from}")).py(12.0).gap(2.0).border_sides([1.0, 0.0, 0.0, 0.0], k.line)
+            .child(k.words(say, 18.0, 700.0, 1.3)).child(k.soft(from)))
+    })));
+    let body = page(k).child(k.ask(title)).child(stats).child(calendar).children(learned)
         .child(k.title("Your scores", 24.0)).child(spread)
-        .child(k.soft("Tap a day to see your result and the answers. Each puzzle can be played once, on its own day."))
+        .child(k.soft("Tap a day to see its lesson, your result and the answers. Each puzzle can be played once, on its own day."))
         .children(account::keep_it(s, k))
         .child(account::where_saved(s, k))
         .pb(24.0 + k.safe[2]);
@@ -209,15 +217,15 @@ pub fn lesson(s: &Game, c: &Play, k: &Look) -> El {
         .child(cells(f, pointers, k))
         .child(k.body(&f.text).align(Align::Center).mt(10.0).min_h(17.0 * 4.5 * k.zoom))
         .child(turner(k, ("Back", Act::Turn(-1), s.frame > 0), k.soft(format!("{} of {}", s.frame + 1, p.viz.len())), ("Next", Act::Turn(1), s.frame + 1 < p.viz.len())));
-    let lead = if matches!(p.kind, Kind::Review(..)) { "Look for it when" } else { "Reach for it when" };
     let body = page(k)
         .child(k.h1(&p.title))
         .child(k.body(&p.idea[0]))
         .child(picture)
         .child(k.body(&p.idea[1]))
-        .child(k.body(format!("{lead} {}.", p.cue)).spans(vec![Span::new(0, lead.len()).weight(700.0)]))
+        .child(cue(k, p))
         .children(p.more.as_ref().map(|m| deeper(k, m)));
-    screen(bar(k, &p.topic, None), body, Some(dock(k, if c.m.started() { "Back to the puzzle" } else { "Start the puzzle" }, Act::Play, true)))
+    let (label, to) = if s.again { ("Back to your result", Act::Close) } else if c.m.started() { ("Back to the puzzle", Act::Play) } else { ("Start the puzzle", Act::Play) };
+    screen(bar(k, &p.topic, None), body, Some(dock(k, label, to, true)))
 }
 
 fn cells(f: &Frame, pointers: bool, k: &Look) -> El {

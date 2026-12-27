@@ -1,5 +1,6 @@
 """Shortest stretch that has everything"""
 P = dict(kind='case', topic='Sliding window', title='New year, one walk', hook='Bakery, pharmacy, post office. Then back to the couch.',
+  takeaway=dict(say='Track what’s missing, not what you have.', why='Checking the full list again after each step is slow. A count of what’s still missing answers “are we done?” with one look at zero. Choose the state that makes your question cheap.', where='Checkout steps, build systems that wait for parts, forms, and downloads made of many pieces.'),
   idea=['Sometimes the rule is a shopping list: the window has to hold at least one of each. Count what it has, and keep one more number: how many things are still missing.',
         'When nothing is missing, shrink. Spare items can fall off the left without any harm. Stop when you’d lose something you need.'],
   cue='the shortest stretch has to contain a whole set of things',

@@ -73,6 +73,7 @@ fn parse(script: &str) -> VecDeque<Step> {
             "play" => Act::Play,
             "today" => Act::Result(crate::today()),
             "done" => Act::Done,
+            "review" => Act::Review,
             "history" => Act::History,
             "account" => Act::Account,
             "answers" => Act::Answers,

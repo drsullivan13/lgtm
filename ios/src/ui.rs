@@ -8,6 +8,7 @@ mod settings;
 #[cfg(test)]
 pub use settings::credits;
 
+use crate::puzzle::{Kind, Puzzle};
 use crate::game::{APP_NAME, Game, Screen};
 use crate::remind;
 use crate::motion::Show;
@@ -32,6 +33,8 @@ pub enum Act {
     Practice(usize),
     Play,
     Result(u32),
+    /// The lesson again, from its result.
+    Review,
     Turn(isize),
     Slot(usize),
     Tile(u8),
@@ -109,6 +112,7 @@ pub fn act(s: &mut Game, act: Act, tx: &mut Tx) {
             s.result(day);
             s.play_motion(Show::Count, tx);
         }
+        Act::Review => s.review(),
         Act::Turn(by) => {
             let Some(p) = s.cur.as_ref().map(|c| c.p.clone()) else { return };
             s.frame = s.frame.saturating_add_signed(by).min(p.viz.len() - 1);
@@ -132,7 +136,7 @@ pub fn act(s: &mut Game, act: Act, tx: &mut Tx) {
         Act::Cost(option) => {
             let Some(right) = s.cost(option) else { return };
             answered(s, right, right_or_not(right), tx);
-            if s.cur.as_ref().is_some_and(|c| c.over() && !matches!(c.p.kind, crate::puzzle::Kind::Case(..))) { s.play_when_seen(Show::Race) }
+            if s.cur.as_ref().is_some_and(|c| c.over() && !matches!(c.p.kind, Kind::Case(..))) { s.play_when_seen(Show::Race) }
         }
         Act::Hold(thing) => if s.hold(thing).is_some() { tx.haptic(Haptic::Selection) },
         Act::Try => {
@@ -252,7 +256,7 @@ fn alarm(s: &mut Game, tx: &mut Tx) {
 /// The last round is over: stamp the code, say what happened, and show the app recovering.
 fn settled(s: &mut Game, tx: &mut Tx) {
     let Some(c) = &s.cur else { return };
-    let case = matches!(c.p.kind, crate::puzzle::Kind::Case(..));
+    let case = matches!(c.p.kind, Kind::Case(..));
     buzz(tx, c.won());
     say(tx, rounds::judged(c));
     tx.scroll_into_view("note");
@@ -494,6 +498,11 @@ fn to_agent(s: &Game, k: &Look, words: &str) -> El {
 /// The page to read next.
 fn deeper(k: &Look, link: &crate::puzzle::Link) -> El {
     col().child(k.body("Go deeper:")).child(k.link(&link.name, Act::Deeper, k.ink).key("deeper").role("link"))
+}
+/// When to think of the pattern.
+fn cue(k: &Look, p: &Puzzle) -> El {
+    let lead = if matches!(p.kind, Kind::Review(..)) { "Look for it when" } else { "Reach for it when" };
+    k.body(format!("{lead} {}.", p.cue)).spans(vec![rune::Span::new(0, lead.len()).weight(700.0)])
 }
 /// What someone said, or what people see.
 fn said(k: &Look, who: &str) -> El {

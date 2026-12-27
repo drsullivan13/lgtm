@@ -1,5 +1,6 @@
 """Choosing the key: same letters, any order"""
 P = dict(kind='case', topic='Hashing', title='Seven letters, no vowels', hook='The game says there’s a word in there. It takes its time.',
+  takeaway=dict(say='Give equal things one standard form.', why='Sorted letters turn a hard question, “are these the same letters?”, into an easy one, “are these equal?”. Do it once, when the data comes in, and no other code has to think about it again.', where='Email addresses, phone numbers, time zones, search words, and links with extra parts.'),
   idea=['You have some letters and want every word that uses exactly those. Trying all the orders gets out of hand: 7 letters have 5,040. The trick is a key that doesn’t care about order.',
         'Sort the letters. “tea”, “eat” and “ate” all become “aet”. Do that once for the whole dictionary, and group the words by key. From then on, finding the words is one look.'],
   cue='things count as the same even when their order is different',

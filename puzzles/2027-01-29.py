@@ -1,5 +1,6 @@
 """Leave the queue without searching it"""
 P = dict(kind='case', topic='Stacks and queues', title='Your call is important', hook='You are number 20,000 in line. Please hold.', system=True,
+  takeaway=dict(say='Put off work until it’s cheap, but keep track of it.', why='Taking someone out of the middle is slow. A note now and a skip later costs almost nothing. It only works if the notes get cleared too. Otherwise you’ve moved the problem, not solved it.', where='Deleted emails, databases that mark rows as gone, and cleanups that run at night.'),
   idea=['People wait in line, but some hang up. They could be anywhere in the line, so taking them out means searching for them, and then closing the gap. With a long line, that’s slow.',
         'So don’t take them out. Just write down that they’ve left. When it’s their turn, look at the note, and call the next one. The work is still done, but at the front, where it costs almost nothing.'],
   cue='something has to be removed from the middle of a line',
