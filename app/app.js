@@ -335,15 +335,16 @@ const recovery = p => `<div class="note"><h2>${p.fix.ok ? 'Your app, an hour lat
 // Case, round 2: do one step of the algorithm by hand.
 function hands(c, p) {
   const h = p.hands, done = over(c, p), won = solved(c, p)[1] > 0, last = c.hands.at(-1), left = 3 - c.hands.length;
-  return `${bar('Work it out', c, p)}<div class="wrap page"><h1 tabindex="-1" class="ask">${esc(h.q)}</h1><p class="soft">${esc(h.say)}</p>
-    <div class="line-up ${h.c.length > 6 ? 'many' : ''}" style="--n:${h.c.length}">${h.c.map((x, i) => {
-      if (i === h.open) return `<div class="song new"><b>${esc(x)}</b><small>Next</small></div>`;
+  return `${bar('Work it out', c, p)}<div class="wrap page"><h1 tabindex="-1" class="ask">${esc(h.q)}</h1><p>${esc(h.say)}</p>
+    <div class="try">${h.row ? `<p class="soft">${esc(h.row)}</p>` : ''}<div class="line-up ${h.c.length > 6 ? 'many' : ''}" style="--n:${h.c.some(x => String(x).length > 6) ? 3 : h.c.length}">${h.c.map((x, i) => {
+      if (i === h.open) return `<div class="song new"><b>${esc(x)}</b><small>${esc(h.names?.[i] ?? 'Next')}</small></div>`;
       const mine = h.a.includes(i), on = c.held.includes(i), look = done ? (mine === !h.drop ? 'stay' : 'gone') : on ? 'on' : '';
-      return `<button class="song ${look} ${h.drop ? 'cut' : ''}" data-do="hold" data-v="${i}" aria-pressed="${on}" ${done ? 'disabled' : ''}><b>${esc(x)}</b><small>${done ? (mine ? h.on : h.off) : on ? h.on : i + 1}</small></button>`;
-    }).join('')}</div>
+      return `<button class="song ${look} ${h.drop ? 'cut' : ''}" data-do="hold" data-v="${i}" aria-label="${esc(x)}, ${h.names?.[i] ? esc(h.names[i]) : `number ${i + 1}`}${done ? `, ${mine ? h.on : h.off}` : on ? `, ${h.on}` : ''}" aria-pressed="${on}" ${done ? 'disabled' : ''}><b>${esc(x)}</b><small>${done ? (mine ? h.on : h.off) : on ? h.on : h.row ? esc(h.names?.[i] ?? '') || '&nbsp;' : i + 1}</small></button>`;
+    }).join('')}</div></div>
     ${done ? `<div class="note"><h2>${won ? ['That’s the whole trick', 'Now you see it', 'Got there'][c.hands.length - 1] : 'Here’s how it goes'}</h2><p>${esc(h.why)}</p></div>${raceBox(p.race, false)}`
-      : last ? `<p class="soft">${last.every(x => h.a.includes(x)) ? 'Right so far, but there’s more.' : h.a.every(x => last.includes(x)) ? 'You have them all, and some you don’t need.' : 'Not quite.'} ${left === 1 ? 'Last try.' : 'Two tries left.'}</p>` : '<p class="soft">You have three tries.</p>'}
-    </div>${done ? dock('Next: brief your agent', 'stage') : dock('Check it', 'try', !c.held.length)}`;
+      : last ? `<p class="soft">${last.every(x => h.a.includes(x)) ? 'Right so far, but there’s more.' : h.a.every(x => last.includes(x)) ? 'You have them all, and some you don’t need.' : 'Not quite.'} ${left === 1 ? 'Last try.' : 'Two tries left.'}</p>${h.hint ? `<div class="note"><h2>Hint</h2><p>${esc(h.hint[c.hands.length - 1])}</p></div>` : ''}` : '<p class="soft">You have three tries, with a hint after each miss.</p>'}
+    ${done ? '' : '<button class="more" data-do="review">Not sure? See the lesson</button>'}
+    </div>${done ? dock('Next: brief your agent', 'stage') : dock('Check it', 'try', !c.held.length || !!last && same(last, c.held) && last.length === c.held.length)}`;
 }
 
 // Review, round 3: put together the comment that gets it fixed.
@@ -535,7 +536,7 @@ const acts = {
   month(v) { month += v; show('history', 0); app.querySelector(`[data-do=month][data-v="${v}"]:enabled, [data-do=month]:enabled`)?.focus({ preventScroll: true }); },
   again() { got = 'loading'; show('home', 0); open(); },
   lesson() { begin(); frame = 0; again = false; show('lesson'); },
-  review() { frame = 0; again = true; show('lesson'); },
+  review() { frame = 0; again = view === 'result'; show('lesson'); },
   back() { again = false; show('result', -1); },
   daily() { begin(); show('play'); },
   practice(v) { again = false; if (cur?.practice && cur.id === v && !cur.done) { frame = 0; return show('lesson'); } begin(v); frame = 0; show('lesson'); },
@@ -582,7 +583,7 @@ const acts = {
   },
   hold(v) { const h = cur.held; cur.held = h.includes(v) ? h.filter(x => x !== v) : [...h, v].sort((a, b) => a - b); buzz(6); show('play', 0); app.querySelector(`[data-do=hold][data-v="${v}"]`)?.focus({ preventScroll: true }); },
   try() {
-    const p = content(cur); cur.hands.push(cur.held); cur.held = [];
+    const p = content(cur); cur.hands.push([...cur.held]); // The tiles stay picked, so that only the wrong ones need a change.
     const won = solved(cur, p)[1] > 0; answered(won, won ? '.song' : '.line-up'); say(won ? 'Right.' : 'Not quite.');
     if (over(cur, p)) watchRace();
   },

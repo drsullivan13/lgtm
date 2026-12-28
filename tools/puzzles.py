@@ -110,6 +110,13 @@ def shape(p):
         for name, text, _ in y["bars"]: short(name, 20, "bar name"); short(text, 7, "bar value")
         need(4 <= len(h["c"]) <= 8 and h["a"] == sorted(set(h["a"])), "four to eight things to tap")
         short(h["q"], 110, "hands question"); short(h["say"], 130, "hands help"); short(h["why"], 230, "hands reason"); short(h["on"], 6, "on"); short(h["off"], 6, "off")
+        # Puzzle 1 came before these.
+        if "hint" in h or "row" in h or p["title"] != "The endless mix":
+            need(set(h) >= {"row", "hint"} and len(h["hint"]) == 2, "the hands step needs row, what the things are, and two hints")
+            if bad: return bad
+            short(h["row"], 50, "hands row"); prose += [h["row"], *h["hint"]]
+            for x in h["hint"]: short(x, 130, "hint")
+        if "names" in h: need(len(h["names"]) == len(h["c"]) and max(map(len, h["names"])) <= 6, "a name of six letters at most for each thing")
         prose += [m["q"], m["why"], *m["o"], y["say"], h["q"], h["say"], h["why"]]
     elif kind == "review":
         pr = p["pr"]
