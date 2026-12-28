@@ -57,6 +57,14 @@ page and read it before you link it. Prefer the people who built or teach the th
 - **Speed and space both matter.** At least one day a week is about memory.
 - **The step by hand is the insight.** Someone who gets it could explain the algorithm to a friend. Four to eight things
   to tap and one right answer. `hand()` works it out in code, so the tool can check it.
+- **Anyone can tell what the step by hand asks for.** dan got stuck on one (2026-12-28) and couldn't tell what it wanted. The
+  thinking can be hard, but the question can't be. Write it for someone who skipped the lesson:
+  - `q` says what to find and what to tap, in the words of the story. Don't use the pattern's words (window, key, stack,
+    pointer) unless you explain them right there. Read it alone: if a second answer fits, rewrite it.
+  - `say` gives every rule they need, with ties and edges.
+  - `row` says what the things are, with the unit. If a thing hasn't been read yet, show `?` instead of its value.
+  - `hint` has two hints. The first says where to start. The second gives most of it away.
+  - `names` goes under the things when the question talks about them by name, like Day 1. Six letters at most.
 - **The brief has three parts,** with the right choice written first (the tool mixes them): the idea, a time and space
   budget, and proof that would fail if the code were wrong. The wrong ones are things a busy person would really say.
 - **The agent's code is a real decision.** About half are ready to merge. The others have one subtle bug on one line, in the

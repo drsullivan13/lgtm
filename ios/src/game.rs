@@ -341,6 +341,8 @@ impl Moves {
         self.stage > 0 || !self.cost.is_empty() || !self.tries.is_empty() || !self.find.is_empty() || !self.held.is_empty()
             || !self.hands.is_empty() || self.slots.iter().any(Option::is_some)
     }
+    /// Something is picked, and it isn't what they just tried.
+    pub fn can_try(&self) -> bool { !self.held.is_empty() && self.hands.last() != Some(&self.held) }
     pub fn marks(&self) -> Vec<Vec<u8>> { self.tries.iter().map(|t| engine::mark(t, &ANSWER)).collect() }
     /// A slot stays filled once a try got it right.
     pub fn locked(&self, slot: usize) -> bool { self.tries.iter().any(|t| usize::from(t[slot]) == slot) }
@@ -681,11 +683,12 @@ impl Game {
         self.cur = Some(play);
         self.show(Screen::Result, 1);
     }
-    /// Opens the lesson from its result.
+    /// Opens the lesson from its result, or in the middle of the puzzle.
     pub fn review(&mut self) {
+        let again = self.screen == Screen::Result;
         self.frame = 0;
         self.show(Screen::Lesson, 1);
-        self.again = true;
+        self.again = again;
     }
     /// The latest days with something to take away, newest first.
     pub fn learned(&self) -> Vec<(u32, &Arc<Puzzle>)> {
@@ -764,9 +767,9 @@ impl Game {
         Some(())
     }
     pub fn try_hands(&mut self) -> Option<bool> {
-        let c = self.cur.as_mut().filter(|c| !c.over() && !c.m.held.is_empty())?;
-        let held = std::mem::take(&mut c.m.held);
-        c.m.hands.push(held);
+        // The things stay picked after a miss, so that only the wrong ones need a change.
+        let c = self.cur.as_mut().filter(|c| !c.over() && c.m.can_try())?;
+        c.m.hands.push(c.m.held.clone());
         let right = c.won();
         self.answered(0, right);
         Some(right)

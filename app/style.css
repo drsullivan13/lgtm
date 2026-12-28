@@ -187,7 +187,7 @@ details h3{margin-top:18px}details .code{background:var(--key);margin-top:12px}d
 .signs div{display:grid;grid-template-columns:112px 1fr 58px;align-items:center;gap:10px}
 .signs i{height:26px;border-radius:7px;background:linear-gradient(var(--disc),var(--disc)) 0/calc(var(--w)*100%) 100% no-repeat var(--box)}
 .signs i{grid-column:2}.signs b{text-align:right}
-.line-up{display:grid;grid-template-columns:repeat(var(--n),1fr);gap:7px}
+.try{display:grid;gap:8px}.line-up{display:grid;grid-template-columns:repeat(var(--n),1fr);gap:7px}
 .song{display:grid;place-content:center;justify-items:center;gap:2px;min-height:84px;border-radius:14px;background:var(--key);box-shadow:inset 0 0 0 1.5px var(--line)}
 .song b{font-size:19px}.song small{font-size:14px;color:var(--soft)}
 .song.new{background:var(--sun);color:var(--on-sun);box-shadow:none}.song.new small{color:inherit}

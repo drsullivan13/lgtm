@@ -33,7 +33,7 @@ pub enum Act {
     Practice(usize),
     Play,
     Result(u32),
-    /// The lesson again, from its result.
+    /// The lesson again, from its result or from a puzzle.
     Review,
     Turn(isize),
     Slot(usize),
@@ -512,7 +512,9 @@ fn said(k: &Look, who: &str) -> El {
 /// A line of code, set in by its own leading spaces.
 fn code_line(k: &Look, line: &str) -> El {
     let words = line.trim_start();
-    k.mono(if words.is_empty() { " " } else { words }, 13.0).ml((line.len() - words.len()) as f32 * 7.8 * k.zoom)
+    // With large text, deep lines move in less, so that there's room left for the code.
+    let inset = ((line.len() - words.len()) as f32 * 7.8 * k.zoom).min(k.width * 0.47 / k.zoom.max(1.0));
+    k.mono(if words.is_empty() { " " } else { words }, 13.0).ml(inset)
 }
 /// Code to read. One line can stand out.
 fn code(k: &Look, lines: &[String], hot: Option<usize>) -> El {
