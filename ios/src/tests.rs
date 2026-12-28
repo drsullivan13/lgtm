@@ -172,7 +172,6 @@ fn a_case_by_touch_is_saved_and_played_once() {
     if h.answer.len() > 1 {
         p.tap("next");
         p.sees("Right so far, but there’s more. Two tries left.");
-        p.tap(&format!("thing-{}", h.answer[0]));
     }
     for x in &h.answer[1..] { p.tap(&format!("thing-{x}")) }
     p.tap("next");
@@ -263,6 +262,39 @@ fn a_review_by_touch() {
 }
 
 #[test]
+fn a_miss_by_hand_gets_a_hint_and_keeps_what_was_picked() {
+    let mut p = Phone::with(include_str!("../../app/daily/2026-12-28.json"));
+    p.tap("go");
+    let q = p.puzzle();
+    let Kind::Case(_, h, _) = &q.kind else { panic!("Monday is a case") };
+    p.tap(&format!("option-{}", q.cost.answer));
+    p.tap("next");
+    p.sees(h.row.as_ref().unwrap());
+    for name in &h.names { p.sees(name) }
+    p.sees("with a hint after each miss");
+    p.tap("thing-0");
+    p.tap("thing-2");
+    p.tap("next");
+    p.sees(&h.hints[0]);
+    // The same answer can't be sent again by accident.
+    p.tap("next");
+    assert_eq!(p.rt.state.cur.as_ref().unwrap().m.hands, [[0, 2]]);
+    // The lesson is one tap away, and the puzzle is as it was after it.
+    p.tap("review");
+    assert_eq!(p.rt.state.screen, Screen::Lesson);
+    p.sees("Back to the puzzle");
+    p.tap("next");
+    assert_eq!((p.rt.state.screen, &p.rt.state.cur.as_ref().unwrap().m.held[..]), (Screen::Play, &[0, 2][..]));
+    p.tap("thing-3");
+    p.tap("next");
+    p.sees(&h.hints[1]);
+    assert!(!p.words().contains(&h.hints[0]));
+    for x in [2, 3, 4] { p.tap(&format!("thing-{x}")) }
+    p.tap("next");
+    p.sees("Got there");
+}
+
+#[test]
 fn every_kind_can_be_lost() {
     for text in [CASE, BUILD, REVIEW] {
         let mut p = Phone::with(text);
@@ -287,8 +319,8 @@ fn every_kind_can_be_lost() {
             }
             Kind::Case(_, h, _) => {
                 costs(&mut p);
-                let x = (0..h.things.len()).find(|i| Some(*i) != h.open && h.answer != [*i as u8]).unwrap();
-                for _ in 0..3 { p.tap(&format!("thing-{x}")); p.tap("next") }
+                assert_eq!((&h.answer[..], h.open), (&[0, 1][..], Some(4)));
+                for x in [3, 2, 1] { p.tap(&format!("thing-{x}")); p.tap("next") }
                 p.sees("Here’s how it goes");
                 p.tap("next");
             }
@@ -617,7 +649,7 @@ fn tour(p: &mut Phone, mut look: impl FnMut(&mut Phone, &str)) {
             at(p, "hands, all held");
             p.s().try_hands();
             at(p, "hands, wrong");
-            for i in &h.answer { p.s().hold(*i); }
+            for i in 0..h.things.len() as u8 { if !h.answer.contains(&i) { p.s().hold(i); } }
             p.s().try_hands();
             at(p, "hands, solved");
             p.s().next_stage();
@@ -1360,7 +1392,7 @@ fn the_largest_text_fits_the_narrowest_phone() {
         p.rt.set_system_text_scale(3.0);
         p
     };
-    for text in [CASE, BUILD, REVIEW] {
+    for text in [CASE, BUILD, REVIEW, include_str!("../../app/daily/2027-01-22.json")] {
         let mut p = phone(Prefs::memory());
         p.s().arrived(FIRST, Answer::File(text.to_owned()));
         tour(&mut p, |p, at| fits(p, 320.0, &format!("large text, {at}")));

@@ -342,7 +342,10 @@ fn hands(s: &Game, c: &Play, h: &Hands, k: &Look) -> El {
     let (done, m, n) = (c.over(), &c.m, h.things.len());
     let many = n > 6;
     let gap = if many { 4.0 } else { 7.0 };
-    let w = (k.width - gap * (n as f32 - 1.0)) / n as f32;
+    // Long words get three in a row.
+    let across = if h.things.iter().any(|x| x.chars().count() > 6) { n.min(3) } else { n };
+    let w = ((k.width - gap * (across as f32 - 1.0)) / across as f32).floor();
+    let name = |i: usize| h.names.get(i).filter(|x| !x.is_empty());
     let big = if many { 17.0 } else { 19.0 } * k.zoom.min(1.15);
     let things = h.things.iter().enumerate().map(|(i, x)| {
         let t = i as u8;
@@ -353,10 +356,11 @@ fn hands(s: &Game, c: &Play, h: &Hands, k: &Look) -> El {
             let small = 14.0 * k.zoom.min(1.15);
             [if cut { name.strike(0, x.len(), None) } else { name }, text(under.to_owned()).font(TextStyle::new(small, 400.0).lh(small * 1.4)).color(soft)]
         };
-        if h.open == Some(i) { return base.key(format!("thing-{i}")).role("image").label(format!("{x}, next")).fill(k.sun).children(words("Next", k.on_sun, k.on_sun, false)) }
-        let under = if done { if mine { h.on.clone() } else { h.off.clone() } } else if on { h.on.clone() } else { (i + 1).to_string() };
+        if h.open == Some(i) { return base.key(format!("thing-{i}")).role("image").label(format!("{x}, {}", name(i).map_or("next", |x| x))).fill(k.sun).children(words(name(i).map_or("Next", |x| x), k.on_sun, k.on_sun, false)) }
+        let under = if done { if mine { h.on.clone() } else { h.off.clone() } } else if on { h.on.clone() } else if h.row.is_some() { name(i).cloned().unwrap_or_default() } else { (i + 1).to_string() };
+        let called = name(i).cloned().unwrap_or_else(|| format!("number {}", i + 1));
         let e = press(base, Act::Hold(t)).key(format!("thing-{i}")).a11y_selected(on).disabled(done)
-            .label(if done || on { format!("{x}, number {}, {under}", i + 1) } else { format!("{x}, number {}", i + 1) });
+            .label(if done || on { format!("{x}, {called}, {under}") } else { format!("{x}, {called}") });
         if !done {
             let e = if on { e.border(3.0, k.disc) } else { e.border(1.5, k.line) };
             return e.fill(k.key).children(words(&under, k.ink, k.soft, false));
@@ -364,17 +368,21 @@ fn hands(s: &Game, c: &Play, h: &Hands, k: &Look) -> El {
         if mine != h.drop { play(e.fill(k.hit), POP, right(s, 0)).children(words(&under, k.white, k.white, false)) }
             else { play(e.fill(k.line), POP, right(s, 0)).children(words(&under, k.ink, k.soft, h.drop)) }
     });
-    let body = sheet(s, c, k).child(k.ask(&h.ask)).child(k.soft(&h.say)).child(play(row().gap(gap), SHAKE, wrong(s, 0)).children(things));
+    let body = sheet(s, c, k).child(k.ask(&h.ask)).child(k.body(&h.say))
+        .child(col().gap(8.0).children(h.row.as_ref().map(|x| k.soft(x))).child(play(row().flex_wrap().gap(gap), SHAKE, wrong(s, 0)).children(things)));
     if !done {
         let words = match m.hands.last() {
-            None => "You have three tries.".to_owned(),
+            None if h.hints.is_empty() => "You have three tries.".to_owned(),
+            None => "You have three tries, with a hint after each miss.".to_owned(),
             Some(last) => {
                 let how = if last.iter().all(|x| h.answer.contains(x)) { "Right so far, but there’s more." }
                     else if h.answer.iter().all(|x| last.contains(x)) { "You have them all, and some you don’t need." } else { "Not quite." };
                 format!("{how} {}", if c.left() == 1 { "Last try." } else { "Two tries left." })
             }
         };
-        return screen(top(k, "Work it out", c), body.child(k.soft(words)), Some(dock(k, "Check it", Act::Try, !m.held.is_empty())));
+        let hint = m.hands.len().checked_sub(1).and_then(|i| h.hints.get(i)).map(|x| note(k).key("clue").child(k.title("Hint", 20.0)).child(k.body(x)));
+        let body = body.child(k.soft(words)).children(hint).child(k.link("Not sure? See the lesson", Act::Review, k.ink).key("review").self_center());
+        return screen(top(k, "Work it out", c), body, Some(dock(k, "Check it", Act::Try, m.can_try())));
     }
     let title = if c.won() { ["That’s the whole trick", "Now you see it", "Got there"][m.hands.len() - 1] } else { "Here’s how it goes" };
     let body = body.child(why(k, title, &h.why, s.just.is_some())).child(race(s, c, "Run it both ways", k));

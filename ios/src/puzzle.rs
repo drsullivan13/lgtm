@@ -122,7 +122,13 @@ pub struct Hands {
     pub ask: String,
     pub say: String,
     pub things: Vec<String>,
-    /// The one that is still arriving, which can't be tapped.
+    /// What the things are.
+    pub row: Option<String>,
+    /// A name for each thing, or nothing.
+    pub names: Vec<String>,
+    /// One for each miss.
+    pub hints: Vec<String>,
+    /// The one that is still arriving, or was looked at already. It can't be tapped.
     pub open: Option<usize>,
     pub answer: Vec<u8>,
     /// Tapped things leave, instead of staying.
@@ -319,6 +325,9 @@ fn hands(v: &Value) -> Option<Hands> {
     let answer: Vec<u8> = counts(v, "a")?.into_iter().map(|i| (i < things.len() as u64 && Some(i as usize) != open).then_some(i as u8)).collect::<Option<_>>()?;
     if answer.is_empty() || !answer.is_sorted_by(|a, b| a < b) { return None }
     Some(Hands {
+        row: string(v, "row"),
+        names: strings(v, "names", things.len()..=things.len()).unwrap_or_default(),
+        hints: strings(v, "hint", 2..=2).unwrap_or_default(),
         ask: string(v, "q")?,
         say: string(v, "say")?,
         things,
